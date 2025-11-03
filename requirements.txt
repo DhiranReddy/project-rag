@@ -6,6 +6,11 @@ python-dotenv>=1.0.0
 pandas>=2.0.0
 numpy>=1.24.0
 
+# FastAPI & Web Framework
+fastapi>=0.104.0
+uvicorn[standard]>=0.24.0
+pydantic>=2.5.0
+
 # Document Processing
 pypdf>=3.0.0
 python-docx>=1.1.0
@@ -31,9 +36,6 @@ tiktoken>=0.5.2
 
 # Web Support
 requests>=2.31.0
-
-# Data Validation
-pydantic>=2.5.0
 
 # Optional: Development & Visualization Tools
 matplotlib>=3.7.0

@@ -20,7 +20,8 @@ project-rag/
 │   ├── 🔄 workflow.py        # LangGraph workflows & state management
 │   ├── ⚡ system_check.py    # System diagnostics & health checks
 │   └── 📋 __init__.py        # Package initialization
-├── 🚀 main.py                # Entry point & CLI interface
+├── 🌐 app.py                 # FastAPI web server & REST API
+├── 🚀 main.py                # CLI interface (alternative)
 ├── 📚 documents/             # Document storage folder
 ├── 🔐 .env.example           # Environment template (SAFE TO COMMIT)
 ├── 📦 requirements.txt       # Python dependencies
@@ -76,6 +77,16 @@ MONGODB_COLLECTION_NAME=document_chunks
 
 ### 4. **Usage**
 
+#### Option 1: Web Interface (Recommended)
+```powershell
+# Start the FastAPI web server
+python app.py
+
+# Access the web interface at: http://localhost:8000
+# API documentation at: http://localhost:8000/docs
+```
+
+#### Option 2: Command Line Interface
 ```powershell
 # Run the interactive RAG system
 python main.py
@@ -83,12 +94,15 @@ python main.py
 
 ## 🚀 Core Features
 
+- **🌐 Web Interface** - Modern web UI for easy interaction
+- **🔗 REST API** - Full API with Swagger documentation
 - **🔄 Multi-format document processing** (PDF, DOCX, TXT, CSV, HTML)
 - **🧠 Azure OpenAI integration** for embeddings and chat completion
 - **🗄️ MongoDB vector storage** with cosine similarity search
 - **⚡ LangGraph workflows** for advanced AI orchestration  
 - **🔍 System diagnostics** with startup health checks
 - **💬 Interactive Q&A** with confidence scoring
+- **📤 Document upload** via web interface
 - **🏗️ Modular architecture** for easy maintenance and testing
 
 ## 🏆 Benefits of Modular Design
