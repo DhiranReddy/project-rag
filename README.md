@@ -73,6 +73,11 @@ MONGODB_CONNECTION_STRING=mongodb+srv://username:password@cluster.mongodb.net/?a
 MONGODB_PASSWORD=your-database-password
 MONGODB_DATABASE_NAME=rag_documents
 MONGODB_COLLECTION_NAME=document_chunks
+
+# GitHub Document Storage (Optional)
+GITHUB_DOCS_REPO=DhiranReddy/project-rag
+GITHUB_DOCS_BRANCH=main
+GITHUB_DOCS_FOLDER=documents
 ```
 
 ### 4. **Usage**
@@ -92,17 +97,32 @@ python app.py
 python main.py
 ```
 
+### 5. **Adding Documents**
+
+#### Local Documents:
+Place files in the `documents/` folder
+
+#### URL Documents (Free & Scalable):
+- **GitHub**: Files from your repository are automatically accessible
+- **Google Drive**: Share files publicly and use the URLs
+- **Dropbox**: Create public links for your files
+- **Direct URLs**: Any publicly accessible file URL
+
+Use the web interface or API to add URL documents!
+
 ## 🚀 Core Features
 
 - **🌐 Web Interface** - Modern web UI for easy interaction
 - **🔗 REST API** - Full API with Swagger documentation
-- **🔄 Multi-format document processing** (PDF, DOCX, TXT, CSV, HTML)
+- **� URL Document Storage** - Load documents from GitHub, Google Drive, Dropbox
+- **�🔄 Multi-format document processing** (PDF, DOCX, TXT, CSV, HTML)
 - **🧠 Azure OpenAI integration** for embeddings and chat completion
 - **🗄️ MongoDB vector storage** with cosine similarity search
 - **⚡ LangGraph workflows** for advanced AI orchestration  
 - **🔍 System diagnostics** with startup health checks
 - **💬 Interactive Q&A** with confidence scoring
-- **📤 Document upload** via web interface
+- **📤 Document upload** via web interface and URLs
+- **💾 Smart caching** for remote documents
 - **🏗️ Modular architecture** for easy maintenance and testing
 
 ## 🏆 Benefits of Modular Design

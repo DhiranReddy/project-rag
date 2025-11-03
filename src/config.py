@@ -46,6 +46,16 @@ class UnifiedRAGConfig:
         # Document source configuration
         self.documents_folder = os.getenv("DOCUMENTS_FOLDER", "./documents")
         
+        # GitHub document storage configuration
+        self.github_docs_repo = os.getenv("GITHUB_DOCS_REPO", "DhiranReddy/project-rag")
+        self.github_docs_branch = os.getenv("GITHUB_DOCS_BRANCH", "main")
+        self.github_docs_folder = os.getenv("GITHUB_DOCS_FOLDER", "documents")
+        self.github_token = os.getenv("GITHUB_TOKEN", "")  # Optional for private repos
+        
+        # URL document storage configuration
+        self.enable_url_documents = os.getenv("ENABLE_URL_DOCUMENTS", "true").lower() == "true"
+        self.url_cache_hours = int(os.getenv("URL_CACHE_HOURS", "24"))
+        
         # Demo mode configuration
         self.demo_mode = os.getenv("DEMO_MODE", "false").lower() == "true"
         
