@@ -77,14 +77,8 @@ MONGODB_COLLECTION_NAME=document_chunks
 ### 4. **Usage**
 
 ```powershell
-# Interactive mode - Ask questions about your documents
+# Run the interactive RAG system
 python main.py
-
-# Quick system test - Verify everything works
-python main.py --test
-
-# Help and usage information
-python main.py --help
 ```
 
 ## 🚀 Core Features

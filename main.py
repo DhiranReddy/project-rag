@@ -59,15 +59,18 @@ class UnifiedRAGSystem:
                     print("Please enter a question.")
                     continue
                 
-                print("\n🔄 Processing your question...")
+                # Auto-process the question immediately
+                print(f"\n🔄 Processing: '{question}'")
                 result = self.ask(question)
                 self._display_result(result)
+                print("\n" + "-" * 60 + "\n")  # Separator for next question
                 
             except KeyboardInterrupt:
                 print("\n👋 Thank you for using the Unified RAG System!")
                 break
             except Exception as e:
                 print(f"❌ Error: {e}")
+                print("Please try again.\n")
     
     def _show_help(self):
         """Show help information"""
@@ -114,52 +117,7 @@ def main():
         config = UnifiedRAGConfig()
         rag_system = UnifiedRAGSystem(config)
         
-        # Check for command line arguments
-        import sys
-        if len(sys.argv) > 1:
-            if sys.argv[1] == "--test":
-                # Simple test mode
-                print("\n🧪 Running Quick Test...")
-                test_question = "What are the main topics covered in the documents?"
-                print(f"❓ Test Question: {test_question}")
-                print("\n🔄 Processing...")
-                
-                result = rag_system.ask(test_question)
-                
-                print("\n" + "=" * 60)
-                print("🎯 TEST RESULT")
-                print("=" * 60)
-                print(f"Status: {result['status']}")
-                print(f"Confidence: {result['confidence_score']:.1%}")
-                print(f"Sources: {result['sources_used']} chunks from {result['documents_processed']} documents")
-                print(f"Chunks created: {result['chunks_created']}")
-                
-                if result['status'] == 'success':
-                    print("\n✅ System working perfectly!")
-                    print(f"Vector Store: {result.get('vector_store', 'MongoDB')}")
-                    
-                    # Show response preview
-                    response = result['response']
-                    if len(response) > 300:
-                        response_preview = response[:300] + "..."
-                    else:
-                        response_preview = response
-                    
-                    print("\n💬 Response Preview:")
-                    print("-" * 40)
-                    print(response_preview)
-                else:
-                    print(f"\n❌ Error: {result['response']}")
-                return
-            
-            elif sys.argv[1] == "--help":
-                print("\nUsage:")
-                print("  python main.py           # Interactive mode")
-                print("  python main.py --test    # Quick test")
-                print("  python main.py --help    # Show this help")
-                return
-        
-        # Default: Start interactive session
+        # Always start interactive session
         rag_system.interactive_session()
         
     except Exception as e:
