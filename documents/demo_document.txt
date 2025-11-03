@@ -1,0 +1,68 @@
+# RAG System Demo Document
+
+This is a comprehensive demonstration document for the RAG (Retrieval-Augmented Generation) system.
+
+## Key Features
+
+1. **Universal Document Support**: The system supports multiple document formats including:
+   - PDF files (.pdf)
+   - Word documents (.docx, .doc)
+   - Text files (.txt, .md)
+   - Excel spreadsheets (.xlsx, .xls)
+   - PowerPoint presentations (.pptx, .ppt)
+   - CSV files (.csv)
+   - JSON files (.json)
+   - HTML and XML files
+
+2. **Intelligent Chunking**: Documents are automatically split into meaningful chunks with:
+   - Configurable chunk size (default: 1000 characters)
+   - Overlap between chunks (default: 200 characters)
+   - Smart text splitting on natural boundaries
+
+3. **Azure OpenAI Integration**: The system uses Azure OpenAI for:
+   - High-quality text embeddings
+   - Semantic similarity search
+   - Production-ready scalability
+
+4. **Pinecone Vector Database**: For efficient storage and retrieval:
+   - Serverless vector database
+   - Fast similarity search
+   - Scalable to millions of documents
+
+5. **Error Handling**: Comprehensive error handling throughout:
+   - Try-catch blocks for all major operations
+   - Graceful fallbacks for failed operations
+   - Detailed logging and error reporting
+
+## Technical Architecture
+
+The RAG system consists of several key components:
+
+### Document Processing Pipeline
+1. Document Loading: Universal loader supports all major formats
+2. Text Extraction: Format-specific extractors with fallbacks
+3. Cleaning: Text normalization and preprocessing
+4. Chunking: Intelligent text splitting with overlap
+
+### Embedding and Storage
+1. Text Embedding: Azure OpenAI embeddings API
+2. Vector Storage: Pinecone vector database
+3. Metadata Management: Rich metadata for each chunk
+4. Search and Retrieval: Semantic similarity search
+
+### Query Processing
+1. Query Embedding: Convert user query to vector
+2. Similarity Search: Find most relevant chunks
+3. Context Building: Combine relevant chunks
+4. Source Attribution: Track document sources
+
+## Best Practices
+
+- Always validate input documents before processing
+- Use appropriate chunk sizes for your content type
+- Monitor embedding costs and usage
+- Implement proper error handling and fallbacks
+- Regular backup of vector database
+- Monitor system performance and optimize as needed
+
+This demo document contains various topics to test the retrieval capabilities of the RAG system.
