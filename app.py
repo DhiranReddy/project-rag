@@ -5,9 +5,10 @@ A web-based Retrieval-Augmented Generation system using Azure OpenAI and MongoDB
 
 import logging
 import time
+import asyncio
 from typing import Dict, Any, List, Optional
 from pathlib import Path
-from fastapi import FastAPI, HTTPException, File, UploadFile, BackgroundTasks
+from fastapi import FastAPI, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import HTMLResponse
 from pydantic import BaseModel, Field
@@ -17,7 +18,6 @@ import uvicorn
 from src.config import UnifiedRAGConfig
 from src.workflow import UnifiedRAGWorkflow
 from src.system_check import perform_system_check
-from src.url_document_loader import URLDocumentLoader, GitHubDocumentManager
 
 # Configure logging
 logging.basicConfig(
@@ -36,6 +36,8 @@ class QueryResponse(BaseModel):
     response: str
     confidence_score: float
     sources_used: int
+    response_source: str
+    source_files: List[str]
     documents_processed: int
     chunks_created: int
     processing_time: float
@@ -54,22 +56,6 @@ class DocumentInfo(BaseModel):
     chunks: int
     timestamp: float
 
-class URLDocumentRequest(BaseModel):
-    urls: List[str] = Field(..., description="List of document URLs to add")
-    force_refresh: Optional[bool] = Field(False, description="Force refresh of cached documents")
-
-class URLDocumentResponse(BaseModel):
-    url: str
-    filename: str
-    status: str
-    size: Optional[int] = None
-    error: Optional[str] = None
-
-class DocumentSourceConfig(BaseModel):
-    github_repo: Optional[str] = None
-    github_branch: Optional[str] = None
-    github_folder: Optional[str] = None
-
 # Initialize FastAPI app
 app = FastAPI(
     title="Azure RAG System API",
@@ -79,10 +65,10 @@ app = FastAPI(
     redoc_url="/redoc"
 )
 
-# Add CORS middleware for web frontend support
+# Add CORS middleware
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=["*"],  # In production, specify your frontend domains
+    allow_origins=["*"],
     allow_credentials=True,
     allow_methods=["*"],
     allow_headers=["*"],
@@ -91,14 +77,14 @@ app.add_middleware(
 # Global variables for system components
 config: UnifiedRAGConfig = None
 workflow: UnifiedRAGWorkflow = None
-url_loader: URLDocumentLoader = None
-github_manager: GitHubDocumentManager = None
 system_initialized: bool = False
+monitoring_task: asyncio.Task = None
+last_scan_time: float = 0
 
 @app.on_event("startup")
 async def startup_event():
     """Initialize the RAG system on startup"""
-    global config, workflow, url_loader, github_manager, system_initialized
+    global config, workflow, system_initialized
     
     try:
         logger.info("🚀 Starting Azure RAG System API...")
@@ -117,21 +103,78 @@ async def startup_event():
         workflow = UnifiedRAGWorkflow(config)
         logger.info("✅ RAG workflow initialized")
         
-        # Initialize URL document loader
-        url_loader = URLDocumentLoader(config)
-        logger.info("✅ URL document loader initialized")
+        # Initialize documents and perform chunking
+        logger.info("🔄 Starting document initialization and chunking...")
+        initialization_result = await workflow.initialize_documents()
         
-        # Initialize GitHub document manager
-        github_manager = GitHubDocumentManager(config)
-        logger.info("✅ GitHub document manager initialized")
+        if initialization_result["status"] == "success":
+            logger.info(f"✅ Document initialization completed: {initialization_result['message']}")
+            if initialization_result.get("chunks_created", 0) > 0:
+                logger.info(f"📄 Processed {initialization_result['documents_processed']} documents")
+                logger.info(f"🧩 Created {initialization_result['chunks_created']} chunks")
+        elif initialization_result["status"] == "warning":
+            logger.warning(f"⚠️ Document initialization warning: {initialization_result['message']}")
+        else:
+            logger.error(f"❌ Document initialization failed: {initialization_result['message']}")
         
         system_initialized = True
         logger.info("🎉 Azure RAG System API is ready!")
+        
+        # Start background document monitoring
+        global monitoring_task
+        monitoring_task = asyncio.create_task(document_monitoring_service())
+        logger.info("🔍 Background document monitoring started")
         
     except Exception as e:
         logger.error(f"❌ Failed to initialize system: {e}")
         system_initialized = False
         raise e
+
+async def document_monitoring_service():
+    """Background service to monitor for new documents and re-chunk when needed"""
+    global last_scan_time
+    
+    # Wait a bit after startup before starting monitoring
+    await asyncio.sleep(30)
+    
+    while True:
+        try:
+            if system_initialized and workflow:
+                logger.info("🔍 Checking for new documents...")
+                
+                # Check if we need to re-chunk documents
+                current_time = time.time()
+                
+                # Check every 5 minutes for new documents
+                if current_time - last_scan_time > 300:  # 5 minutes
+                    initialization_result = await workflow.initialize_documents(force_rechunk=False)
+                    
+                    if initialization_result["action"] == "chunked":
+                        logger.info(f"🔄 Re-chunked documents: {initialization_result['message']}")
+                    elif initialization_result["action"] == "skipped":
+                        logger.debug("✅ No new documents found, using existing chunks")
+                    
+                    last_scan_time = current_time
+                
+            # Wait 1 minute before checking again
+            await asyncio.sleep(60)
+            
+        except Exception as e:
+            logger.error(f"❌ Error in document monitoring service: {e}")
+            await asyncio.sleep(60)
+
+@app.on_event("shutdown")
+async def shutdown_event():
+    """Clean up background tasks on shutdown"""
+    global monitoring_task
+    
+    if monitoring_task:
+        monitoring_task.cancel()
+        try:
+            await monitoring_task
+        except asyncio.CancelledError:
+            pass
+        logger.info("🛑 Background document monitoring stopped")
 
 @app.get("/", response_class=HTMLResponse)
 async def root():
@@ -141,57 +184,273 @@ async def root():
     <html>
     <head>
         <title>Azure RAG System</title>
+        <meta name="viewport" content="width=device-width, initial-scale=1.0">
         <style>
-            body { font-family: Arial, sans-serif; max-width: 800px; margin: 0 auto; padding: 20px; }
-            .container { background: #f5f5f5; padding: 20px; border-radius: 10px; margin: 20px 0; }
-            input[type="text"] { width: 100%; padding: 10px; margin: 10px 0; border: 1px solid #ddd; border-radius: 5px; }
-            button { background: #007bff; color: white; padding: 10px 20px; border: none; border-radius: 5px; cursor: pointer; }
-            button:hover { background: #0056b3; }
-            .response { background: white; padding: 15px; border-radius: 5px; margin: 10px 0; border-left: 4px solid #007bff; }
-            .loading { color: #666; font-style: italic; }
+            * { margin: 0; padding: 0; box-sizing: border-box; }
+            
+            body { 
+                font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif; 
+                max-width: 1200px; 
+                margin: 0 auto; 
+                padding: 20px;
+                background: linear-gradient(135deg, #667eea 0%, #764ba2 100%);
+                min-height: 100vh;
+            }
+            
+            .header {
+                background: white;
+                padding: 30px;
+                border-radius: 15px;
+                box-shadow: 0 10px 30px rgba(0,0,0,0.2);
+                margin-bottom: 30px;
+                text-align: center;
+            }
+            
+            .header h1 {
+                color: #667eea;
+                font-size: 2.5em;
+                margin-bottom: 10px;
+            }
+            
+            .header p {
+                color: #666;
+                font-size: 1.1em;
+            }
+            
+            .container { 
+                background: white; 
+                padding: 30px; 
+                border-radius: 15px; 
+                margin: 20px 0;
+                box-shadow: 0 5px 15px rgba(0,0,0,0.1);
+                transition: transform 0.2s, box-shadow 0.2s;
+            }
+            
+            .container:hover {
+                transform: translateY(-5px);
+                box-shadow: 0 10px 25px rgba(0,0,0,0.15);
+            }
+            
+            .container h3 {
+                color: #333;
+                margin-bottom: 20px;
+                padding-bottom: 10px;
+                border-bottom: 3px solid #667eea;
+            }
+            
+            input[type="text"] { 
+                width: 100%; 
+                padding: 15px; 
+                margin: 15px 0; 
+                border: 2px solid #e0e0e0; 
+                border-radius: 8px;
+                font-size: 16px;
+                transition: border-color 0.3s;
+            }
+            
+            input[type="text"]:focus {
+                outline: none;
+                border-color: #667eea;
+                box-shadow: 0 0 0 3px rgba(102, 126, 234, 0.1);
+            }
+            
+            button { 
+                background: linear-gradient(135deg, #667eea 0%, #764ba2 100%);
+                color: white; 
+                padding: 15px 30px; 
+                border: none; 
+                border-radius: 8px; 
+                cursor: pointer;
+                font-size: 16px;
+                font-weight: bold;
+                transition: transform 0.2s, box-shadow 0.2s;
+            }
+            
+            button:hover { 
+                transform: translateY(-2px);
+                box-shadow: 0 5px 15px rgba(102, 126, 234, 0.4);
+            }
+            
+            button:active {
+                transform: translateY(0);
+            }
+            
+            .response { 
+                background: #f8f9fa; 
+                padding: 20px; 
+                border-radius: 10px; 
+                margin: 20px 0; 
+                border-left: 5px solid #667eea;
+                animation: fadeIn 0.5s;
+            }
+            
+            @keyframes fadeIn {
+                from { opacity: 0; transform: translateY(10px); }
+                to { opacity: 1; transform: translateY(0); }
+            }
+            
+            .response h4 {
+                color: #667eea;
+                margin-bottom: 15px;
+            }
+            
+            .response p {
+                color: #333;
+                line-height: 1.6;
+                margin-bottom: 15px;
+            }
+            
+            .response small {
+                color: #666;
+                background: white;
+                padding: 10px;
+                border-radius: 5px;
+                display: block;
+                margin-top: 15px;
+            }
+            
+            .metadata {
+                display: grid;
+                grid-template-columns: repeat(auto-fit, minmax(200px, 1fr));
+                gap: 10px;
+                margin-top: 15px;
+            }
+            
+            .metadata-item {
+                background: white;
+                padding: 12px;
+                border-radius: 8px;
+                border-left: 3px solid #667eea;
+            }
+            
+            .metadata-label {
+                font-weight: bold;
+                color: #667eea;
+                display: block;
+                margin-bottom: 5px;
+                font-size: 0.9em;
+            }
+            
+            .metadata-value {
+                color: #333;
+                font-size: 1.1em;
+            }
+            
+            .documents-list {
+                background: #f8f9fa;
+                padding: 10px;
+                border-radius: 5px;
+                margin-top: 10px;
+                max-height: 100px;
+                overflow-y: auto;
+            }
+            
+            .document-tag {
+                display: inline-block;
+                background: #667eea;
+                color: white;
+                padding: 5px 10px;
+                border-radius: 15px;
+                margin: 3px;
+                font-size: 0.85em;
+            }
+            
+            .loading { 
+                color: #667eea; 
+                font-style: italic;
+                text-align: center;
+                padding: 20px;
+            }
+            
+            .loading::before {
+                content: "🔄 ";
+                animation: spin 1s linear infinite;
+            }
+            
+            @keyframes spin {
+                100% { transform: rotate(360deg); }
+            }
+            
+            .api-links {
+                list-style: none;
+            }
+            
+            .api-links li {
+                margin: 10px 0;
+            }
+            
+            .api-links a {
+                color: #667eea;
+                text-decoration: none;
+                font-weight: 500;
+                transition: color 0.2s;
+            }
+            
+            .api-links a:hover {
+                color: #764ba2;
+                text-decoration: underline;
+            }
+            
+            .status-badge {
+                display: inline-block;
+                padding: 5px 15px;
+                border-radius: 20px;
+                font-size: 0.9em;
+                font-weight: bold;
+            }
+            
+            .status-success {
+                background: #d4edda;
+                color: #155724;
+            }
+            
+            .status-warning {
+                background: #fff3cd;
+                color: #856404;
+            }
+            
+            .status-error {
+                background: #f8d7da;
+                color: #721c24;
+            }
+            
+            code {
+                background: #f4f4f4;
+                padding: 3px 8px;
+                border-radius: 4px;
+                font-family: 'Courier New', monospace;
+                color: #667eea;
+            }
         </style>
     </head>
     <body>
-        <h1>🚀 Azure RAG System</h1>
-        <p>Ask questions about your documents and get intelligent AI-powered answers!</p>
+        <div class="header">
+            <h1>🚀 Azure RAG System</h1>
+            <p>Ask questions about your documents and get intelligent AI-powered answers!</p>
+        </div>
         
         <div class="container">
-            <h3>Ask a Question</h3>
+            <h3>💬 Ask a Question</h3>
             <input type="text" id="questionInput" placeholder="What would you like to know about your documents?" />
-            <button onclick="askQuestion()">Ask Question</button>
+            <button onclick="askQuestion()">🔍 Ask Question</button>
             
             <div id="response"></div>
         </div>
         
         <div class="container">
             <h3>📁 Document Management</h3>
-            <div style="margin-bottom: 15px;">
-                <h4>Add Documents from URLs</h4>
-                <input type="text" id="urlInput" placeholder="Enter document URL (GitHub, Google Drive, Dropbox, etc.)" />
-                <button onclick="addUrlDocument()">Add URL Document</button>
-                <p style="font-size: 0.9em; color: #666;">
-                    📌 Supported: GitHub files, Google Drive public files, Dropbox public files, direct file URLs
-                </p>
-            </div>
-            
-            <div style="margin-bottom: 15px;">
-                <h4>GitHub Repository Documents</h4>
-                <button onclick="loadGitHubDocuments()">Load from GitHub Repository</button>
-                <button onclick="listGitHubDocuments()">List Available Documents</button>
-            </div>
-            
-            <div id="documentStatus"></div>
+            <p><strong>Upload your documents to:</strong> <code>documents/</code> folder</p>
+            <p><strong>Supported formats:</strong> PDF, DOCX, TXT, CSV, MD, HTML</p>
+            <p><strong>Auto-processing:</strong> New files are processed every 5 minutes</p>
         </div>
         
         <div class="container">
-            <h3>API Endpoints</h3>
-            <ul>
+            <h3>🔗 API Endpoints</h3>
+            <ul class="api-links">
                 <li><a href="/docs">📚 API Documentation (Swagger)</a></li>
                 <li><a href="/system/status">🔍 System Status</a></li>
-                <li><a href="/documents/list">📁 Local Documents</a></li>
-                <li><a href="/documents/github/list">🐙 GitHub Documents</a></li>
-                <li><a href="/documents/cache/status">💾 Cache Status</a></li>
-                <li><a href="/documents/sources/config">⚙️ Document Sources Config</a></li>
+                <li><a href="/documents/list">📁 Documents List</a></li>
+                <li><a href="/documents/status">📊 Processing Status</a></li>
             </ul>
         </div>
         
@@ -204,7 +463,7 @@ async def root():
                 }
                 
                 const responseDiv = document.getElementById('response');
-                responseDiv.innerHTML = '<div class="loading">🔄 Processing your question...</div>';
+                responseDiv.innerHTML = '<div class="loading">Processing your question...</div>';
                 
                 try {
                     const response = await fetch('/query', {
@@ -221,163 +480,68 @@ async def root():
                     const data = await response.json();
                     
                     if (data.status === 'success') {
+                        // Extract document names from full paths
+                        const documentNames = data.source_files.map(path => {
+                            const parts = path.split(/[\\/]/);
+                            return parts[parts.length - 1];
+                        });
+                        
+                        const uniqueDocuments = [...new Set(documentNames)];
+                        const documentsHTML = uniqueDocuments.length > 0 
+                            ? uniqueDocuments.map(doc => `<span class="document-tag">📄 ${doc}</span>`).join('')
+                            : '<span class="document-tag">❓ Unknown</span>';
+                        
                         responseDiv.innerHTML = `
                             <div class="response">
                                 <h4>💬 Answer</h4>
-                                <p>${data.response}</p>
-                                <hr>
-                                <small>
-                                    📊 Confidence: ${(data.confidence_score * 100).toFixed(1)}% | 
-                                    📚 Sources: ${data.sources_used} | 
-                                    ⏱️ Time: ${data.processing_time.toFixed(2)}s
-                                </small>
+                                <p>${data.response.replace(/\n/g, '<br>')}</p>
+                                <hr style="margin: 20px 0; border: none; border-top: 1px solid #e0e0e0;">
+                                <div class="metadata">
+                                    <div class="metadata-item">
+                                        <span class="metadata-label">📊 Confidence</span>
+                                        <span class="metadata-value">${(data.confidence_score * 100).toFixed(1)}%</span>
+                                    </div>
+                                    <div class="metadata-item">
+                                        <span class="metadata-label">📚 Chunks Used</span>
+                                        <span class="metadata-value">${data.sources_used}</span>
+                                    </div>
+                                    <div class="metadata-item">
+                                        <span class="metadata-label">⏱️ Processing Time</span>
+                                        <span class="metadata-value">${data.processing_time.toFixed(2)}s</span>
+                                    </div>
+                                </div>
+                                <div class="metadata-item" style="margin-top: 15px;">
+                                    <span class="metadata-label">📄 Documents Used (${uniqueDocuments.length})</span>
+                                    <div class="documents-list">
+                                        ${documentsHTML}
+                                    </div>
+                                </div>
                             </div>
                         `;
                     } else {
-                        responseDiv.innerHTML = `<div class="response" style="border-left-color: #dc3545;">❌ Error: ${data.response}</div>`;
+                        responseDiv.innerHTML = `
+                            <div class="response" style="border-left-color: #dc3545;">
+                                <h4>❌ Error</h4>
+                                <p>${data.response}</p>
+                            </div>
+                        `;
                     }
                 } catch (error) {
-                    responseDiv.innerHTML = `<div class="response" style="border-left-color: #dc3545;">❌ Network error: ${error.message}</div>`;
+                    responseDiv.innerHTML = `
+                        <div class="response" style="border-left-color: #dc3545;">
+                            <h4>❌ Network Error</h4>
+                            <p>${error.message}</p>
+                        </div>
+                    `;
                 }
                 
                 document.getElementById('questionInput').value = '';
-            }
-            
-            async function addUrlDocument() {
-                const url = document.getElementById('urlInput').value;
-                if (!url.trim()) {
-                    alert('Please enter a URL!');
-                    return;
-                }
-                
-                const statusDiv = document.getElementById('documentStatus');
-                statusDiv.innerHTML = '<div class="loading">🔄 Adding document from URL...</div>';
-                
-                try {
-                    const response = await fetch('/documents/add-urls', {
-                        method: 'POST',
-                        headers: {
-                            'Content-Type': 'application/json',
-                        },
-                        body: JSON.stringify({
-                            urls: [url],
-                            force_refresh: false
-                        }),
-                    });
-                    
-                    const data = await response.json();
-                    
-                    if (response.ok) {
-                        const result = data.results[0];
-                        if (result.status === 'success') {
-                            statusDiv.innerHTML = `
-                                <div class="response">
-                                    <h4>✅ Document Added Successfully</h4>
-                                    <p><strong>File:</strong> ${result.filename}</p>
-                                    <p><strong>Size:</strong> ${(result.size / 1024).toFixed(1)} KB</p>
-                                    <p><strong>URL:</strong> <a href="${result.url}" target="_blank">${result.url}</a></p>
-                                </div>
-                            `;
-                        } else {
-                            statusDiv.innerHTML = `<div class="response" style="border-left-color: #dc3545;">❌ Error: ${result.error}</div>`;
-                        }
-                    } else {
-                        statusDiv.innerHTML = `<div class="response" style="border-left-color: #dc3545;">❌ Error: ${data.detail}</div>`;
-                    }
-                } catch (error) {
-                    statusDiv.innerHTML = `<div class="response" style="border-left-color: #dc3545;">❌ Network error: ${error.message}</div>`;
-                }
-                
-                document.getElementById('urlInput').value = '';
-            }
-            
-            async function loadGitHubDocuments() {
-                const statusDiv = document.getElementById('documentStatus');
-                statusDiv.innerHTML = '<div class="loading">🔄 Loading documents from GitHub repository...</div>';
-                
-                try {
-                    // First, list available documents
-                    const listResponse = await fetch('/documents/github/list');
-                    const listData = await listResponse.json();
-                    
-                    if (listData.documents && listData.documents.length > 0) {
-                        const filenames = listData.documents.map(doc => doc.name);
-                        
-                        // Load the documents
-                        const loadResponse = await fetch('/documents/github/load', {
-                            method: 'POST',
-                            headers: {
-                                'Content-Type': 'application/json',
-                            },
-                            body: JSON.stringify(filenames),
-                        });
-                        
-                        const loadData = await loadResponse.json();
-                        
-                        statusDiv.innerHTML = `
-                            <div class="response">
-                                <h4>✅ GitHub Documents Loaded</h4>
-                                <p><strong>Repository:</strong> ${loadData.repository}</p>
-                                <p><strong>Loaded:</strong> ${loadData.loaded_documents}/${filenames.length} documents</p>
-                                <ul>
-                                    ${loadData.documents.map(doc => 
-                                        `<li>${doc.filename} - ${doc.status === 'success' ? '✅' : '❌'}</li>`
-                                    ).join('')}
-                                </ul>
-                            </div>
-                        `;
-                    } else {
-                        statusDiv.innerHTML = '<div class="response" style="border-left-color: #ffc107;">⚠️ No documents found in GitHub repository</div>';
-                    }
-                } catch (error) {
-                    statusDiv.innerHTML = `<div class="response" style="border-left-color: #dc3545;">❌ Error: ${error.message}</div>`;
-                }
-            }
-            
-            async function listGitHubDocuments() {
-                const statusDiv = document.getElementById('documentStatus');
-                statusDiv.innerHTML = '<div class="loading">🔄 Listing GitHub repository documents...</div>';
-                
-                try {
-                    const response = await fetch('/documents/github/list');
-                    const data = await response.json();
-                    
-                    if (data.documents && data.documents.length > 0) {
-                        statusDiv.innerHTML = `
-                            <div class="response">
-                                <h4>📂 Available GitHub Documents</h4>
-                                <p><strong>Repository:</strong> <a href="${data.repository_url}" target="_blank">${data.repository}</a></p>
-                                <p><strong>Total:</strong> ${data.total_count} documents</p>
-                                <ul>
-                                    ${data.documents.map(doc => 
-                                        `<li>
-                                            <strong>${doc.name}</strong> 
-                                            (${(doc.size / 1024).toFixed(1)} KB)
-                                            <br><small><a href="${doc.url}" target="_blank">View on GitHub</a></small>
-                                        </li>`
-                                    ).join('')}
-                                </ul>
-                            </div>
-                        `;
-                    } else {
-                        statusDiv.innerHTML = '<div class="response" style="border-left-color: #ffc107;">⚠️ No documents found in GitHub repository</div>';
-                    }
-                } catch (error) {
-                    statusDiv.innerHTML = `<div class="response" style="border-left-color: #dc3545;">❌ Error: ${error.message}</div>`;
-                }
             }
             
             // Allow Enter key to submit question
             document.getElementById('questionInput').addEventListener('keypress', function(e) {
                 if (e.key === 'Enter') {
                     askQuestion();
-                }
-            });
-            
-            // Allow Enter key to add URL
-            document.getElementById('urlInput').addEventListener('keypress', function(e) {
-                if (e.key === 'Enter') {
-                    addUrlDocument();
                 }
             });
         </script>
@@ -388,9 +552,7 @@ async def root():
 
 @app.post("/query", response_model=QueryResponse)
 async def query_documents(request: QueryRequest):
-    """
-    Ask a question about the documents and get an AI-powered response
-    """
+    """Ask a question about the documents and get an AI-powered response"""
     if not system_initialized:
         raise HTTPException(status_code=503, detail="System not initialized")
     
@@ -399,7 +561,7 @@ async def query_documents(request: QueryRequest):
         logger.info(f"Processing query: {request.question}")
         
         # Process the query using our existing workflow
-        result = workflow.process_query(request.question, config.documents_folder)
+        result = await workflow.process_query(request.question)
         
         processing_time = time.time() - start_time
         
@@ -409,6 +571,8 @@ async def query_documents(request: QueryRequest):
             response=result['response'],
             confidence_score=result['confidence_score'],
             sources_used=result['sources_used'],
+            response_source=result.get('response_source', 'unknown'),
+            source_files=result.get('source_files', []),
             documents_processed=result['documents_processed'],
             chunks_created=result['chunks_created'],
             processing_time=processing_time,
@@ -424,16 +588,13 @@ async def query_documents(request: QueryRequest):
 
 @app.get("/system/status", response_model=SystemStatus)
 async def get_system_status():
-    """
-    Get the current system status and health checks
-    """
+    """Get the current system status and health checks"""
     try:
-        # Perform quick system checks
         checks = {
             "system_initialized": system_initialized,
             "config_loaded": config is not None,
             "workflow_ready": workflow is not None,
-            "mongodb_connected": True,  # You could add actual MongoDB ping here
+            "mongodb_connected": True,
             "azure_openai_configured": bool(config.azure_openai_api_key if config else False)
         }
         
@@ -453,28 +614,23 @@ async def get_system_status():
 
 @app.get("/documents/list")
 async def list_documents():
-    """
-    List all documents available for querying
-    """
+    """List all documents available for querying"""
     if not system_initialized:
         raise HTTPException(status_code=503, detail="System not initialized")
     
     try:
-        import os
-        from pathlib import Path
-        
         documents_folder = Path(config.documents_folder)
         documents = []
         
         if documents_folder.exists():
             for file_path in documents_folder.iterdir():
-                if file_path.is_file() and file_path.suffix.lower() in ['.txt', '.pdf', '.docx', '.csv', '.html', '.htm']:
+                if file_path.is_file() and file_path.suffix.lower() in ['.txt', '.pdf', '.docx', '.csv', '.html', '.htm', '.md']:
                     stat = file_path.stat()
                     documents.append(DocumentInfo(
                         filename=file_path.name,
                         size_bytes=stat.st_size,
-                        processed=True,  # Could check if actually processed
-                        chunks=0,  # Could get actual chunk count from DB
+                        processed=True,
+                        chunks=0,
                         timestamp=stat.st_mtime
                     ))
         
@@ -484,49 +640,6 @@ async def list_documents():
         logger.error(f"Error listing documents: {e}")
         raise HTTPException(status_code=500, detail=f"Document listing failed: {str(e)}")
 
-@app.post("/documents/upload")
-async def upload_document(background_tasks: BackgroundTasks, file: UploadFile = File(...)):
-    """
-    Upload a new document for processing
-    """
-    if not system_initialized:
-        raise HTTPException(status_code=503, detail="System not initialized")
-    
-    try:
-        # Validate file type
-        allowed_extensions = {'.txt', '.pdf', '.docx', '.csv', '.html', '.htm'}
-        file_extension = Path(file.filename).suffix.lower()
-        
-        if file_extension not in allowed_extensions:
-            raise HTTPException(
-                status_code=400, 
-                detail=f"Unsupported file type. Allowed: {', '.join(allowed_extensions)}"
-            )
-        
-        # Save file to documents folder
-        documents_folder = Path(config.documents_folder)
-        documents_folder.mkdir(exist_ok=True)
-        
-        file_path = documents_folder / file.filename
-        
-        with open(file_path, "wb") as buffer:
-            content = await file.read()
-            buffer.write(content)
-        
-        logger.info(f"Uploaded document: {file.filename}")
-        
-        return {
-            "message": f"Document '{file.filename}' uploaded successfully",
-            "filename": file.filename,
-            "size_bytes": len(content),
-            "path": str(file_path)
-        }
-        
-    except Exception as e:
-        logger.error(f"Error uploading document: {e}")
-        raise HTTPException(status_code=500, detail=f"Document upload failed: {str(e)}")
-
-# Health check endpoint
 @app.get("/health")
 async def health_check():
     """Simple health check endpoint"""
@@ -536,184 +649,57 @@ async def health_check():
         "service": "Azure RAG System API"
     }
 
-# URL Document Management Endpoints
-
-@app.post("/documents/add-urls")
-async def add_url_documents(request: URLDocumentRequest):
-    """Add documents from URLs to the system"""
+@app.post("/documents/rechunk")
+async def rechunk_documents(force: bool = False):
+    """Manually trigger document re-chunking"""
     if not system_initialized:
         raise HTTPException(status_code=503, detail="System not initialized")
     
     try:
-        logger.info(f"Adding {len(request.urls)} documents from URLs")
-        
-        # Load documents from URLs
-        documents = await url_loader.load_documents_from_urls(request.urls, request.force_refresh)
-        
-        # Process successful documents through the RAG workflow
-        successful_docs = [doc for doc in documents if doc["status"] == "success"]
-        if successful_docs:
-            # Create temporary files for processing
-            temp_files = []
-            for doc in successful_docs:
-                cache_path = doc.get("cached_path")
-                if cache_path and Path(cache_path).exists():
-                    temp_files.append(cache_path)
-            
-            if temp_files:
-                # Process through workflow (this will generate embeddings)
-                sample_query = "What topics are covered in these documents?"
-                result = workflow.process_query(sample_query, temp_files)
-                logger.info(f"Processed {len(temp_files)} URL documents into RAG system")
-        
-        # Format response
-        responses = []
-        for doc in documents:
-            responses.append(URLDocumentResponse(
-                url=doc["url"],
-                filename=doc["filename"],
-                status=doc["status"],
-                size=doc.get("size"),
-                error=doc.get("error")
-            ))
-        
-        success_count = len([r for r in responses if r.status == "success"])
+        logger.info(f"🔄 Manual re-chunking triggered (force={force})")
+        result = await workflow.initialize_documents(force_rechunk=force)
         
         return {
-            "message": f"Processed {success_count}/{len(request.urls)} documents successfully",
-            "results": responses,
-            "total_requested": len(request.urls),
-            "successful": success_count,
-            "failed": len(request.urls) - success_count
+            "status": result["status"],
+            "message": result["message"],
+            "action": result["action"],
+            "documents_processed": result.get("documents_processed", 0),
+            "chunks_created": result.get("chunks_created", 0),
+            "chunks_found": result.get("chunks_found", 0),
+            "timestamp": time.time()
         }
         
     except Exception as e:
-        logger.error(f"Error adding URL documents: {e}")
-        raise HTTPException(status_code=500, detail=f"Failed to add URL documents: {str(e)}")
+        logger.error(f"Error during manual re-chunking: {e}")
+        raise HTTPException(status_code=500, detail=f"Re-chunking failed: {str(e)}")
 
-@app.get("/documents/github/list")
-async def list_github_documents(repo: Optional[str] = None):
-    """List documents available in GitHub repository"""
+@app.get("/documents/status")
+async def get_documents_status():
+    """Get current document processing status"""
     if not system_initialized:
         raise HTTPException(status_code=503, detail="System not initialized")
     
     try:
-        documents = await github_manager.list_github_documents(repo)
+        # Get current chunks in database
+        existing_chunks = workflow.vector_store.get_all_chunks()
+        
+        # Get documents that would be discovered
+        documents = await workflow._discover_all_documents()
         
         return {
-            "repository": repo or github_manager.default_repo,
-            "documents": documents,
-            "total_count": len(documents),
-            "repository_url": f"https://github.com/{repo or github_manager.default_repo}"
+            "system_initialized": system_initialized,
+            "chunks_in_database": len(existing_chunks),
+            "documents_discovered": len(documents),
+            "document_sources": [str(Path(doc).name) for doc in documents[:10]],
+            "last_scan_time": last_scan_time,
+            "monitoring_active": monitoring_task is not None and not monitoring_task.done(),
+            "timestamp": time.time()
         }
         
     except Exception as e:
-        logger.error(f"Error listing GitHub documents: {e}")
-        raise HTTPException(status_code=500, detail=f"Failed to list GitHub documents: {str(e)}")
+        logger.error(f"Error getting document status: {e}")
+        raise HTTPException(status_code=500, detail=f"Failed to get status: {str(e)}")
 
-@app.post("/documents/github/load")
-async def load_github_documents(filenames: List[str], repo: Optional[str] = None, force_refresh: bool = False):
-    """Load specific documents from GitHub repository"""
-    if not system_initialized:
-        raise HTTPException(status_code=503, detail="System not initialized")
-    
-    try:
-        # Generate GitHub URLs
-        urls = github_manager.generate_document_urls(filenames, repo)
-        
-        # Load documents
-        documents = await url_loader.load_documents_from_urls(urls, force_refresh)
-        
-        # Process successful documents
-        successful_docs = [doc for doc in documents if doc["status"] == "success"]
-        if successful_docs:
-            temp_files = []
-            for doc in successful_docs:
-                cache_path = doc.get("cached_path")
-                if cache_path and Path(cache_path).exists():
-                    temp_files.append(cache_path)
-            
-            if temp_files:
-                sample_query = "What topics are covered in these documents?"
-                result = workflow.process_query(sample_query, temp_files)
-                logger.info(f"Processed {len(temp_files)} GitHub documents into RAG system")
-        
-        return {
-            "repository": repo or github_manager.default_repo,
-            "requested_files": filenames,
-            "loaded_documents": len(successful_docs),
-            "documents": documents
-        }
-        
-    except Exception as e:
-        logger.error(f"Error loading GitHub documents: {e}")
-        raise HTTPException(status_code=500, detail=f"Failed to load GitHub documents: {str(e)}")
-
-@app.get("/documents/cache/status")
-async def get_cache_status():
-    """Get status of cached documents"""
-    if not system_initialized:
-        raise HTTPException(status_code=503, detail="System not initialized")
-    
-    try:
-        cached_docs = url_loader.get_cached_documents()
-        
-        total_size = sum(doc["size"] for doc in cached_docs)
-        valid_count = len([doc for doc in cached_docs if doc["is_valid"]])
-        
-        return {
-            "total_cached": len(cached_docs),
-            "valid_cache": valid_count,
-            "expired_cache": len(cached_docs) - valid_count,
-            "total_size_bytes": total_size,
-            "total_size_mb": round(total_size / 1024 / 1024, 2),
-            "cache_directory": str(url_loader.cache_dir),
-            "documents": cached_docs
-        }
-        
-    except Exception as e:
-        logger.error(f"Error getting cache status: {e}")
-        raise HTTPException(status_code=500, detail=f"Failed to get cache status: {str(e)}")
-
-@app.delete("/documents/cache/clear")
-async def clear_document_cache(older_than_hours: Optional[int] = None):
-    """Clear document cache"""
-    if not system_initialized:
-        raise HTTPException(status_code=503, detail="System not initialized")
-    
-    try:
-        cleared_count = url_loader.clear_cache(older_than_hours)
-        
-        return {
-            "message": f"Cleared {cleared_count} cache files",
-            "cleared_count": cleared_count,
-            "filter_applied": f"older than {older_than_hours} hours" if older_than_hours else "all files"
-        }
-        
-    except Exception as e:
-        logger.error(f"Error clearing cache: {e}")
-        raise HTTPException(status_code=500, detail=f"Failed to clear cache: {str(e)}")
-
-@app.get("/documents/sources/config")
-async def get_document_sources_config():
-    """Get current document sources configuration"""
-    if not system_initialized:
-        raise HTTPException(status_code=503, detail="System not initialized")
-    
-    return {
-        "local_documents_folder": config.documents_folder,
-        "github_repo": config.github_docs_repo,
-        "github_branch": config.github_docs_branch,
-        "github_folder": config.github_docs_folder,
-        "url_documents_enabled": config.enable_url_documents,
-        "cache_duration_hours": config.url_cache_hours,
-        "supported_url_sources": [
-            "GitHub (github.com, raw.githubusercontent.com)",
-            "Google Drive (drive.google.com)",
-            "Dropbox (dropbox.com)",
-            "Direct file URLs"
-        ]
-    }
 
 if __name__ == "__main__":
     print("🚀 Starting Azure RAG System API Server...")
@@ -723,7 +709,7 @@ if __name__ == "__main__":
     uvicorn.run(
         app,
         host="0.0.0.0",
-        port=8001,
-        reload=False,  # Set to False when running directly
+        port=8000,
+        reload=False,
         log_level="info"
     )

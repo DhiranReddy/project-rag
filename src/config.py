@@ -44,17 +44,17 @@ class UnifiedRAGConfig:
         self.top_k_results = int(os.getenv("DEFAULT_TOP_K", "5"))
         
         # Document source configuration
-        self.documents_folder = os.getenv("DOCUMENTS_FOLDER", "./documents")
+        documents_folder_env = os.getenv("DOCUMENTS_FOLDER", "./documents")
+        # Convert relative path to absolute path relative to project root
+        if not os.path.isabs(documents_folder_env):
+            # Get the project root directory (parent of src directory)
+            project_root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+            self.documents_folder = os.path.join(project_root, documents_folder_env.lstrip('./'))
+        else:
+            self.documents_folder = documents_folder_env
         
-        # GitHub document storage configuration
-        self.github_docs_repo = os.getenv("GITHUB_DOCS_REPO", "DhiranReddy/project-rag")
-        self.github_docs_branch = os.getenv("GITHUB_DOCS_BRANCH", "main")
-        self.github_docs_folder = os.getenv("GITHUB_DOCS_FOLDER", "documents")
-        self.github_token = os.getenv("GITHUB_TOKEN", "")  # Optional for private repos
-        
-        # URL document storage configuration
-        self.enable_url_documents = os.getenv("ENABLE_URL_DOCUMENTS", "true").lower() == "true"
-        self.url_cache_hours = int(os.getenv("URL_CACHE_HOURS", "24"))
+        # Ensure documents folder exists
+        os.makedirs(self.documents_folder, exist_ok=True)
         
         # Demo mode configuration
         self.demo_mode = os.getenv("DEMO_MODE", "false").lower() == "true"
@@ -62,7 +62,7 @@ class UnifiedRAGConfig:
         # Validate required configurations
         if not self.azure_openai_endpoint or not self.azure_openai_api_key or \
            "your-endpoint" in self.azure_openai_endpoint or "your-api-key" in self.azure_openai_api_key:
-            raise ValueError("❌ Azure OpenAI credentials not configured. Please set AZURE_OPENAI_ENDPOINT and AZURE_OPENAI_API_KEY in .env file")
+            raise ValueError("Azure OpenAI credentials not configured. Please set AZURE_OPENAI_ENDPOINT and AZURE_OPENAI_API_KEY in .env file")
         
         # MongoDB connection string is optional (defaults to localhost)
         logger.info(f"MongoDB connection: {self.mongodb_connection_string}")

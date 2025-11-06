@@ -158,10 +158,12 @@ class VectorStoreManager:
                 if doc_embedding:
                     # Calculate cosine similarity
                     similarity = self._cosine_similarity(query_embedding, doc_embedding)
+                    source_file = doc.get("source_file", doc.get("source", "Unknown"))
                     similarities.append({
                         "chunk_id": doc["chunk_id"],
                         "text": doc["text"],
-                        "source_file": doc.get("source_file", ""),
+                        "source_file": source_file,
+                        "source": source_file,  # Add both for compatibility
                         "similarity_score": similarity,
                         "chunk_index": doc.get("chunk_index", 0)
                     })
@@ -207,3 +209,14 @@ class VectorStoreManager:
         except Exception as e:
             logger.error(f"Error calculating cosine similarity: {e}")
             return 0.0
+    
+    def get_all_chunks(self) -> List[Dict[str, Any]]:
+        """Get all document chunks from the database"""
+        try:
+            logger.info("Checking for existing chunks in database...")
+            all_docs = list(self.collection.find({}))
+            logger.info(f"Found {len(all_docs)} existing chunks in database")
+            return all_docs
+        except Exception as e:
+            logger.error(f"Error retrieving chunks from database: {e}")
+            return []
