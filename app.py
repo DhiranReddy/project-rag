@@ -1,11 +1,12 @@
 """
 FastAPI RAG System
-A web-based Retrieval-Augmented Generation system using Azure OpenAI and MongoDB
+A web-based Retrieval-Augmented Generation system using Azure OpenAI or Hugging Face with MongoDB
 """
 
 import logging
 import time
 import asyncio
+import os
 from typing import Dict, Any, List, Optional
 from pathlib import Path
 from fastapi import FastAPI, HTTPException
@@ -58,8 +59,8 @@ class DocumentInfo(BaseModel):
 
 # Initialize FastAPI app
 app = FastAPI(
-    title="Azure RAG System API",
-    description="A powerful Retrieval-Augmented Generation system using Azure OpenAI and MongoDB",
+    title="Multi-Provider RAG System API",
+    description="A Retrieval-Augmented Generation system using Azure OpenAI or Hugging Face with MongoDB",
     version="1.0.0",
     docs_url="/docs",
     redoc_url="/redoc"
@@ -87,7 +88,7 @@ async def startup_event():
     global config, workflow, system_initialized
     
     try:
-        logger.info("🚀 Starting Azure RAG System API...")
+        logger.info("🚀 Starting Multi-Provider RAG System API...")
         
         # Initialize configuration
         config = UnifiedRAGConfig()
@@ -103,9 +104,12 @@ async def startup_event():
         workflow = UnifiedRAGWorkflow(config)
         logger.info("✅ RAG workflow initialized")
         
+        # Check if force rechunk is enabled
+        force_rechunk = os.getenv("FORCE_RECHUNK_ON_STARTUP", "false").lower() == "true"
+        
         # Initialize documents and perform chunking
         logger.info("🔄 Starting document initialization and chunking...")
-        initialization_result = await workflow.initialize_documents()
+        initialization_result = await workflow.initialize_documents(force_rechunk=force_rechunk)
         
         if initialization_result["status"] == "success":
             logger.info(f"✅ Document initialization completed: {initialization_result['message']}")
@@ -118,7 +122,7 @@ async def startup_event():
             logger.error(f"❌ Document initialization failed: {initialization_result['message']}")
         
         system_initialized = True
-        logger.info("🎉 Azure RAG System API is ready!")
+        logger.info("🎉 Multi-Provider RAG System API is ready!")
         
         # Start background document monitoring
         global monitoring_task
@@ -183,7 +187,7 @@ async def root():
     <!DOCTYPE html>
     <html>
     <head>
-        <title>Azure RAG System</title>
+        <title>Multi-Provider RAG System</title>
         <meta name="viewport" content="width=device-width, initial-scale=1.0">
         <style>
             * { margin: 0; padding: 0; box-sizing: border-box; }
@@ -425,7 +429,7 @@ async def root():
     </head>
     <body>
         <div class="header">
-            <h1>🚀 Azure RAG System</h1>
+            <h1>🚀 Multi-Provider RAG System</h1>
             <p>Ask questions about your documents and get intelligent AI-powered answers!</p>
         </div>
         
@@ -595,7 +599,9 @@ async def get_system_status():
             "config_loaded": config is not None,
             "workflow_ready": workflow is not None,
             "mongodb_connected": True,
-            "azure_openai_configured": bool(config.azure_openai_api_key if config else False)
+            "azure_openai_configured": bool(config.azure_openai_api_key if config else False),
+            "huggingface_configured": bool(config.huggingface_api_token if config else False),
+            "provider_valid": bool(config and config.model_provider in ["azure", "huggingface"])
         }
         
         status = "healthy" if all(checks.values()) else "unhealthy"
@@ -646,7 +652,8 @@ async def health_check():
     return {
         "status": "healthy" if system_initialized else "initializing",
         "timestamp": time.time(),
-        "service": "Azure RAG System API"
+        "service": "Multi-Provider RAG System API",
+        "provider": config.model_provider if config else "unknown"
     }
 
 @app.post("/documents/rechunk")
@@ -702,7 +709,7 @@ async def get_documents_status():
 
 
 if __name__ == "__main__":
-    print("🚀 Starting Azure RAG System API Server...")
+    print("🚀 Starting Multi-Provider RAG System API Server...")
     print("📚 Access the web interface at: http://localhost:8000")
     print("📖 API documentation at: http://localhost:8000/docs")
     

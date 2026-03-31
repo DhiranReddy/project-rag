@@ -4,6 +4,7 @@ Entry point for the unified RAG system with interactive mode and system integrat
 """
 
 import logging
+import asyncio
 from typing import List, Dict, Any
 
 from src.config import UnifiedRAGConfig
@@ -30,9 +31,9 @@ class UnifiedRAGSystem:
         self.workflow = UnifiedRAGWorkflow(self.config)
         logger.info("✅ Unified RAG System initialized successfully")
     
-    def ask(self, question: str, documents: List[str] = None) -> Dict[str, Any]:
+    async def ask(self, question: str, documents: List[str] = None) -> Dict[str, Any]:
         """Ask a question and get an answer"""
-        return self.workflow.process_query(question, documents)
+        return await self.workflow.process_query(question, documents)
     
     def interactive_session(self):
         """Start an interactive Q&A session"""
@@ -61,7 +62,7 @@ class UnifiedRAGSystem:
                 
                 # Auto-process the question immediately
                 print(f"\n🔄 Processing: '{question}'")
-                result = self.ask(question)
+                result = asyncio.run(self.ask(question))
                 self._display_result(result)
                 print("\n" + "-" * 60 + "\n")  # Separator for next question
                 

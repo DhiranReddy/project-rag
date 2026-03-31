@@ -4,7 +4,7 @@ RAG System - Modular Implementation
 A comprehensive Retrieval-Augmented Generation system built with:
 - LangGraph workflows for state management
 - MongoDB for vector storage  
-- Azure OpenAI for embeddings and chat completion
+- Azure OpenAI or Hugging Face for embeddings and chat completion
 - Modular architecture for maintainability
 
 Entry point: main.py
