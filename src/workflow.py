@@ -10,6 +10,7 @@ from typing import List, Dict, Any, TypedDict, Annotated
 from pathlib import Path
 
 from langchain_openai import AzureChatOpenAI
+from langchain_huggingface import ChatHuggingFace, HuggingFaceEndpoint
 from langchain_core.prompts import ChatPromptTemplate
 from langgraph.graph import StateGraph, START, END
 from langgraph.graph.message import add_messages
@@ -59,14 +60,29 @@ class UnifiedRAGWorkflow:
         self.document_processor = DocumentProcessor(config)
         self.vector_store = VectorStoreManager(config)
         
-        # Initialize chat model
-        self.chat_model = AzureChatOpenAI(
-            azure_endpoint=config.azure_openai_endpoint,
-            api_key=config.azure_openai_api_key,
-            api_version=config.azure_openai_api_version,
-            azure_deployment=config.chat_deployment,
-            temperature=0.3
-        )
+        # Initialize chat model based on provider
+        if config.use_azure:
+            self.chat_model = AzureChatOpenAI(
+                azure_endpoint=config.azure_openai_endpoint,
+                api_key=config.azure_openai_api_key,
+                api_version=config.azure_openai_api_version,
+                azure_deployment=config.chat_deployment,
+                temperature=config.model_temperature
+            )
+        else:
+            llm = HuggingFaceEndpoint(
+                repo_id=config.huggingface_chat_model,
+                huggingfacehub_api_token=config.huggingface_api_token,
+                task=config.huggingface_task,
+                temperature=config.model_temperature,
+                max_new_tokens=1024
+            )
+            self.chat_model = ChatHuggingFace(llm=llm)
+
+        logger.info(
+            "Chat model initialized with provider=%s",
+            config.model_provider
+            )
         
         # Build the workflow
         self.workflow = self._build_workflow()

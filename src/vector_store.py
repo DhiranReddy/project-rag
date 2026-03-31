@@ -10,6 +10,7 @@ from typing import List, Dict, Any
 import numpy as np
 from pymongo import MongoClient
 from openai import AzureOpenAI
+from sentence_transformers import SentenceTransformer
 
 from .config import UnifiedRAGConfig
 
@@ -23,12 +24,20 @@ class VectorStoreManager:
     def __init__(self, config: UnifiedRAGConfig):
         self.config = config
         
-        # Initialize OpenAI client
-        self.embeddings_client = AzureOpenAI(
-            api_key=config.azure_openai_api_key,
-            api_version=config.azure_openai_api_version,
-            azure_endpoint=config.azure_openai_endpoint
-        )
+        # Initialize embedding model based on provider
+        if config.use_huggingface:
+            # Use local sentence-transformers for Hugging Face embeddings
+            logger.info("🔧 Using Hugging Face sentence-transformers for embeddings")
+            self.embeddings_client = None
+            self.local_embedder = SentenceTransformer(config.huggingface_embedding_model)
+        else:
+            # Initialize OpenAI client for Azure
+            self.embeddings_client = AzureOpenAI(
+                api_key=config.azure_openai_api_key,
+                api_version=config.azure_openai_api_version,
+                azure_endpoint=config.azure_openai_endpoint
+            )
+            self.local_embedder = None
         
         # Initialize MongoDB connection
         self.mongo_client = None
@@ -74,23 +83,36 @@ class VectorStoreManager:
             logger.warning(f"Index creation warning: {e}")
     
     def generate_embeddings(self, texts: List[str]) -> List[List[float]]:
-        """Generate embeddings for texts using Azure OpenAI"""
+        """Generate embeddings for texts using Azure or Hugging Face."""
         embeddings = []
-        batch_size = 50
         
-        for i in range(0, len(texts), batch_size):
-            batch = texts[i:i+batch_size]
-            try:
-                response = self.embeddings_client.embeddings.create(
-                    input=batch,
-                    model=self.config.embedding_deployment
+        try:
+            if self.config.use_huggingface and self.local_embedder:
+                # Use local sentence-transformers model
+                logger.info(
+                    "Generating embeddings for %s texts with HF model %s...",
+                    len(texts),
+                    self.config.huggingface_embedding_model
                 )
-                batch_embeddings = [data.embedding for data in response.data]
-                embeddings.extend(batch_embeddings)
-                time.sleep(0.1)  # Rate limiting
-            except Exception as e:
-                logger.error(f"Error generating embeddings: {e}")
-                raise
+                embeddings = self.local_embedder.encode(texts, show_progress_bar=True, convert_to_numpy=True)
+                embeddings = embeddings.tolist()  # Convert numpy arrays to lists
+                logger.info(f"✅ Generated {len(embeddings)} embeddings using local model")
+            else:
+                # Use Azure OpenAI for embeddings
+                batch_size = 50
+                for i in range(0, len(texts), batch_size):
+                    batch = texts[i:i+batch_size]
+                    response = self.embeddings_client.embeddings.create(
+                        input=batch,
+                        model=self.config.embedding_deployment
+                    )
+                    batch_embeddings = [data.embedding for data in response.data]
+                    embeddings.extend(batch_embeddings)
+                    time.sleep(0.1)  # Rate limiting
+                    
+        except Exception as e:
+            logger.error(f"Error generating embeddings: {e}")
+            raise
         
         return embeddings
     

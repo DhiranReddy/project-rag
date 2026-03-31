@@ -27,11 +27,15 @@ def perform_system_check(config=None) -> bool:
         # Check MongoDB configuration
         mongodb_connection = os.getenv("MONGODB_CONNECTION_STRING", "")
         mongodb_password = os.getenv("MONGODB_PASSWORD", "")
+        provider = os.getenv("MODEL_PROVIDER", "azure").strip().lower()
         azure_key = os.getenv("AZURE_OPENAI_API_KEY", "")
+        hf_token = os.getenv("HUGGINGFACEHUB_API_TOKEN", os.getenv("HF_TOKEN", ""))
         
+        print(f"✅ Model provider: {provider}")
         print(f"✅ MongoDB connection: {'Configured' if mongodb_connection else 'Missing'}")
         print(f"✅ MongoDB password: {'Set' if mongodb_password else 'Not set'}")
         print(f"✅ Azure OpenAI key: {'Set' if azure_key else 'Missing'}")
+        print(f"✅ Hugging Face token: {'Set' if hf_token else 'Missing'}")
         
         # Check critical dependencies
         try:
@@ -42,11 +46,29 @@ def perform_system_check(config=None) -> bool:
             print(f"❌ MongoDB import failed: {e}")
             all_checks_passed = False
         
-        try:
-            from openai import AzureOpenAI
-            print("✅ Azure OpenAI imported")
-        except ImportError as e:
-            print(f"❌ Azure OpenAI import failed: {e}")
+        if provider == "azure":
+            try:
+                from openai import AzureOpenAI
+                print("✅ Azure OpenAI imported")
+            except ImportError as e:
+                print(f"❌ Azure OpenAI import failed: {e}")
+                all_checks_passed = False
+        elif provider == "huggingface":
+            try:
+                from langchain_huggingface import ChatHuggingFace, HuggingFaceEndpoint
+                print("✅ LangChain Hugging Face imported")
+            except ImportError as e:
+                print(f"❌ LangChain Hugging Face import failed: {e}")
+                all_checks_passed = False
+
+            try:
+                from sentence_transformers import SentenceTransformer
+                print("✅ sentence-transformers imported")
+            except ImportError as e:
+                print(f"❌ sentence-transformers import failed: {e}")
+                all_checks_passed = False
+        else:
+            print("❌ Invalid MODEL_PROVIDER. Use 'azure' or 'huggingface'.")
             all_checks_passed = False
         
         try:

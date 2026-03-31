@@ -19,12 +19,30 @@ class UnifiedRAGConfig:
     """Unified configuration for the RAG system"""
     
     def __init__(self):
-        # Azure OpenAI Configuration
+        # Model provider selection
+        self.model_provider = os.getenv("MODEL_PROVIDER", "azure").strip().lower()
+        if self.model_provider not in {"azure", "huggingface"}:
+            raise ValueError("MODEL_PROVIDER must be either 'azure' or 'huggingface'")
+        
+        # Azure OpenAI configuration
         self.azure_openai_endpoint = os.getenv("AZURE_OPENAI_ENDPOINT", "")
         self.azure_openai_api_key = os.getenv("AZURE_OPENAI_API_KEY", "")
         self.azure_openai_api_version = os.getenv("AZURE_OPENAI_API_VERSION", "2024-08-01-preview")
         self.embedding_deployment = os.getenv("AZURE_DEPLOYMENT_NAME", "text-embedding-ada-002")
         self.chat_deployment = os.getenv("AZURE_CHAT_DEPLOYMENT_NAME", "gpt-35-turbo")
+
+        # Hugging Face configuration
+        self.huggingface_api_token = os.getenv("HUGGINGFACEHUB_API_TOKEN", os.getenv("HF_TOKEN", ""))
+        self.huggingface_chat_model = os.getenv("HUGGINGFACE_CHAT_MODEL", "HuggingFaceH4/zephyr-7b-beta")
+        self.huggingface_embedding_model = os.getenv(
+            "HUGGINGFACE_EMBEDDING_MODEL",
+            "sentence-transformers/all-MiniLM-L6-v2"
+        )
+        self.huggingface_task = os.getenv("HUGGINGFACE_TASK", "text-generation")
+        self.model_temperature = float(os.getenv("MODEL_TEMPERATURE", "0.3"))
+        
+        self.use_azure = self.model_provider == "azure"
+        self.use_huggingface = self.model_provider == "huggingface"
         
         # MongoDB Configuration
         self.mongodb_connection_string = os.getenv("MONGODB_CONNECTION_STRING", "mongodb://localhost:27017/")
@@ -59,18 +77,36 @@ class UnifiedRAGConfig:
         # Demo mode configuration
         self.demo_mode = os.getenv("DEMO_MODE", "false").lower() == "true"
         
-        # Validate required configurations
-        if not self.azure_openai_endpoint or not self.azure_openai_api_key or \
-           "your-endpoint" in self.azure_openai_endpoint or "your-api-key" in self.azure_openai_api_key:
-            raise ValueError("Azure OpenAI credentials not configured. Please set AZURE_OPENAI_ENDPOINT and AZURE_OPENAI_API_KEY in .env file")
+        # Validate required provider configuration
+        if self.use_azure:
+            if (
+                not self.azure_openai_endpoint
+                or not self.azure_openai_api_key
+                or "your-resource" in self.azure_openai_endpoint
+                or "your-openai-resource" in self.azure_openai_endpoint
+                or "your-api-key" in self.azure_openai_api_key
+            ):
+                raise ValueError(
+                    "Azure provider selected but AZURE_OPENAI_ENDPOINT/API_KEY are not configured"
+                )
+            logger.info("Using Azure OpenAI for chat and embeddings")
+        else:
+            if not self.huggingface_api_token or self.huggingface_api_token.startswith("your-"):
+                raise ValueError(
+                    "Hugging Face provider selected but HUGGINGFACEHUB_API_TOKEN is missing"
+                )
+            logger.info("Using Hugging Face for chat and embeddings")
         
         # MongoDB connection string is optional (defaults to localhost)
         logger.info(f"MongoDB connection: {self.mongodb_connection_string}")
         logger.info(f"MongoDB database: {self.mongodb_database_name}")
         logger.info(f"MongoDB collection: {self.mongodb_collection_name}")
     
-    def get_azure_openai_client(self) -> AzureOpenAI:
-        """Get Azure OpenAI client instance"""
+    def get_azure_openai_client(self):
+        """Get Azure OpenAI client instance when Azure provider is active."""
+        if not self.use_azure:
+            raise ValueError("Azure OpenAI client requested while provider is not 'azure'")
+
         return AzureOpenAI(
             azure_endpoint=self.azure_openai_endpoint,
             api_key=self.azure_openai_api_key,
@@ -80,7 +116,9 @@ class UnifiedRAGConfig:
     def get_embedding_config(self) -> dict:
         """Get embedding configuration dictionary"""
         return {
+            "provider": self.model_provider,
             "deployment": self.embedding_deployment,
+            "huggingface_model": self.huggingface_embedding_model,
             "chunk_size": self.chunk_size,
             "chunk_overlap": self.chunk_overlap
         }
