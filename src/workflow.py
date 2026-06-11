@@ -28,6 +28,7 @@ class RAGState(TypedDict):
     # Input
     user_query: str
     documents_to_process: List[str]
+    force_rechunk: bool
     
     # Document processing
     processed_documents: List[Dict[str, Any]]
@@ -84,47 +85,97 @@ class UnifiedRAGWorkflow:
             config.model_provider
             )
         
-        # Build the workflow
-        self.workflow = self._build_workflow()
+        # Build split workflows
+        self.ingestion_workflow = self._build_ingestion_workflow()
+        self.query_workflow = self._build_query_workflow()
+        # Keep self.workflow referencing query workflow for backwards compatibility
+        self.workflow = self.query_workflow
     
-    def _build_workflow(self):
-        """Build the LangGraph workflow"""
+    def _build_ingestion_workflow(self):
+        """Build the LangGraph workflow for document ingestion"""
         workflow = StateGraph(RAGState)
         
-        # Add nodes
+        # Add ingestion nodes
         workflow.add_node("process_documents", self._process_documents_node)
         workflow.add_node("generate_embeddings", self._generate_embeddings_node)
+        
+        # Add ingestion edges
+        workflow.add_edge(START, "process_documents")
+        workflow.add_edge("process_documents", "generate_embeddings")
+        workflow.add_edge("generate_embeddings", END)
+        
+        return workflow.compile()
+        
+    def _build_query_workflow(self):
+        """Build the LangGraph workflow for queries"""
+        workflow = StateGraph(RAGState)
+        
+        # Add query nodes
         workflow.add_node("search_relevant_content", self._search_node)
         workflow.add_node("generate_response", self._generate_response_node)
         
-        # Add edges
-        workflow.add_edge(START, "process_documents")
-        workflow.add_edge("process_documents", "generate_embeddings")
-        workflow.add_edge("generate_embeddings", "search_relevant_content")
+        # Add query edges
+        workflow.add_edge(START, "search_relevant_content")
         workflow.add_edge("search_relevant_content", "generate_response")
         workflow.add_edge("generate_response", END)
         
         return workflow.compile()
     
     def _process_documents_node(self, state: RAGState) -> RAGState:
-        """Process documents into chunks"""
-        logger.info("Processing documents...")
+        """Process documents into chunks incrementally"""
+        logger.info("Processing documents incrementally...")
         
         processed_docs = []
-        all_chunks = []
+        chunks_to_embed = []
+        
+        # Check if we should force rechunk
+        force_rechunk = state.get("force_rechunk", False)
         
         for doc_path in state["documents_to_process"]:
-            result = self.document_processor.process_document(doc_path)
-            processed_docs.append(result)
-            
-            if result["status"] == "success":
-                all_chunks.extend(result["chunks"])
+            filename = os.path.basename(doc_path)
+            try:
+                # 1. Chunk document and get hash (lightweight)
+                result = self.document_processor.process_document(doc_path)
+                
+                if result["status"] != "success":
+                    logger.error(f"❌ Failed to process document {filename}: {result.get('error', 'Unknown error')}")
+                    result["ingest_status"] = "error"
+                    processed_docs.append(result)
+                    continue
+                
+                file_hash = result["file_hash"]
+                
+                # 2. Check if already ingested in database
+                is_ingested = self.vector_store.is_file_already_ingested(filename, file_hash)
+                
+                if is_ingested and not force_rechunk:
+                    logger.info(f"✅ Document {filename} is up to date, skipping")
+                    result["ingest_status"] = "skipped"
+                    processed_docs.append(result)
+                else:
+                    # 3. New/Modified file or force_rechunk: delete old chunks
+                    logger.info(f"📝 Document {filename} is new, modified, or forced. Ingesting...")
+                    self.vector_store.delete_document_chunks(filename)
+                    chunks_to_embed.extend(result["chunks"])
+                    result["ingest_status"] = "ingested"
+                    processed_docs.append(result)
+                    
+            except Exception as e:
+                logger.error(f"❌ Error processing document {filename}: {e}")
+                processed_docs.append({
+                    "chunks": [],
+                    "file_hash": "",
+                    "error": str(e),
+                    "status": "error",
+                    "source_file": filename,
+                    "ingest_status": "error"
+                })
         
         state["processed_documents"] = processed_docs
-        state["document_chunks"] = all_chunks
+        state["document_chunks"] = chunks_to_embed
         state["processing_step"] = "documents_processed"
         
-        logger.info(f"Processed {len(all_chunks)} total chunks from {len(processed_docs)} documents")
+        logger.info(f"Processed {len(chunks_to_embed)} new/modified chunks from {len(processed_docs)} documents")
         return state
     
     def _generate_embeddings_node(self, state: RAGState) -> RAGState:
@@ -319,51 +370,12 @@ Please provide a comprehensive answer based ONLY on the document context provide
         return state
     
     async def process_query(self, query: str, documents: List[str] = None) -> Dict[str, Any]:
-        """Process a query through the complete workflow"""
-        
-        # Use documents from the documents folder if none provided
-        if not documents:
-            documents_folder = self.config.documents_folder
-            if not os.path.exists(documents_folder):
-                logger.error(f"Documents folder not found: {documents_folder}")
-                return {
-                    "query": query,
-                    "response": f"Documents folder not found: {documents_folder}",
-                    "confidence_score": 0.0,
-                    "sources_used": 0,
-                    "processing_steps": "error",
-                    "documents_processed": 0,
-                    "chunks_created": 0,
-                    "status": "error"
-                }
-            
-            documents = []
-            # Look for all supported document files in the documents folder
-            for ext in ['*.txt', '*.pdf', '*.docx', '*.csv', '*.md', '*.html']:
-                documents.extend(Path(documents_folder).glob(ext))
-            documents = [str(doc) for doc in documents]
-            
-            if not documents:
-                logger.warning(f"No supported documents found in {documents_folder}")
-                return {
-                    "query": query,
-                    "response": "No documents available for processing. Please add documents to the documents folder.",
-                    "confidence_score": 0.0,
-                    "sources_used": 0,
-                    "response_source": "no_documents",
-                    "source_files": [],
-                    "processing_steps": "no_documents", 
-                    "documents_processed": 0,
-                    "chunks_created": 0,
-                    "status": "no_documents"
-                }
-            
-            logger.info(f"📁 Found {len(documents)} documents in {documents_folder}")
-        
-        # Initialize state
+        """Process a query through the query workflow only (retrieval + generation)"""
+        # Initialize state for the query workflow
         initial_state = RAGState(
             user_query=query,
-            documents_to_process=documents,
+            documents_to_process=[], # Ingestion skipped during queries
+            force_rechunk=False,
             processed_documents=[],
             document_chunks=[],
             embeddings_generated=False,
@@ -378,8 +390,14 @@ Please provide a comprehensive answer based ONLY on the document context provide
         )
         
         try:
-            # Run the workflow
-            final_state = self.workflow.invoke(initial_state)
+            # Run ONLY the query workflow (search + generation)
+            final_state = self.query_workflow.invoke(initial_state)
+            
+            # Fetch existing metrics to report database status accurately
+            existing_chunks = self.vector_store.get_all_chunks()
+            unique_source_files = set(chunk.get("source_file", "") for chunk in existing_chunks)
+            if "" in unique_source_files:
+                unique_source_files.remove("")
             
             return {
                 "query": query,
@@ -389,15 +407,15 @@ Please provide a comprehensive answer based ONLY on the document context provide
                 "response_source": final_state.get("response_source", "unknown"),
                 "source_files": final_state.get("sources_used", []),
                 "processing_steps": final_state["processing_step"],
-                "documents_processed": len(final_state["processed_documents"]),
-                "chunks_created": len(final_state["document_chunks"]),
+                "documents_processed": len(unique_source_files),
+                "chunks_created": len(existing_chunks),
                 "documents_folder": self.config.documents_folder,
                 "vector_store": "MongoDB",
                 "status": "success"
             }
             
         except Exception as e:
-            logger.error(f"Error in workflow: {e}")
+            logger.error(f"Error in query workflow: {e}")
             return {
                 "query": query,
                 "response": f"Error processing query: {str(e)}",
@@ -414,23 +432,11 @@ Please provide a comprehensive answer based ONLY on the document context provide
     async def initialize_documents(self, force_rechunk: bool = False) -> Dict[str, Any]:
         """
         Initialize and chunk all available documents during startup or when triggered.
-        This method handles local documents from the documents folder.
+        Runs the ingestion workflow incrementally to process only new/changed documents.
         """
         logger.info("🚀 Starting document initialization and chunking...")
         
         try:
-            # Check if we already have chunks in the database and force_rechunk is False
-            if not force_rechunk:
-                existing_chunks = self.vector_store.get_all_chunks()
-                if existing_chunks and len(existing_chunks) > 0:
-                    logger.info(f"✅ Found {len(existing_chunks)} existing chunks in database, skipping re-chunking")
-                    return {
-                        "status": "success",
-                        "message": "Using existing chunks",
-                        "chunks_found": len(existing_chunks),
-                        "action": "skipped"
-                    }
-            
             # Get all available documents from local folder
             documents = await self._discover_all_documents()
             
@@ -443,58 +449,66 @@ Please provide a comprehensive answer based ONLY on the document context provide
                     "action": "no_documents"
                 }
             
-            logger.info(f"📄 Found {len(documents)} documents to process")
+            logger.info(f"📄 Found {len(documents)} documents to check/process")
             
-            # Process all documents into chunks
-            all_chunks = []
-            processed_count = 0
+            # Prepare state for ingestion workflow
+            initial_state = RAGState(
+                user_query="",
+                documents_to_process=documents,
+                force_rechunk=force_rechunk,
+                processed_documents=[],
+                document_chunks=[],
+                embeddings_generated=False,
+                search_results=[],
+                relevant_context="",
+                messages=[],
+                final_response="",
+                confidence_score=0.0,
+                processing_step="initialized",
+                error_message="",
+                timestamp=time.time()
+            )
             
-            for doc_path in documents:
-                try:
-                    logger.info(f"📝 Processing document: {doc_path}")
-                    result = self.document_processor.process_document(doc_path)
-                    
-                    if result["status"] == "success":
-                        all_chunks.extend(result["chunks"])
-                        processed_count += 1
-                        logger.info(f"✅ Successfully processed {doc_path}: {len(result['chunks'])} chunks")
-                    else:
-                        logger.error(f"❌ Failed to process {doc_path}: {result.get('error', 'Unknown error')}")
-                        
-                except Exception as e:
-                    logger.error(f"❌ Error processing document {doc_path}: {e}")
+            # Run the ingestion workflow
+            final_state = self.ingestion_workflow.invoke(initial_state)
             
-            # Generate and store embeddings for all chunks
-            if all_chunks:
-                logger.info(f"🔗 Generating embeddings for {len(all_chunks)} chunks...")
-                success = self.vector_store.store_embeddings(all_chunks)
-                
-                if success:
-                    logger.info(f"✅ Successfully stored {len(all_chunks)} chunks in vector database")
-                    return {
-                        "status": "success",
-                        "message": f"Successfully processed and chunked {processed_count} documents",
-                        "documents_processed": processed_count,
-                        "chunks_created": len(all_chunks),
-                        "action": "chunked"
-                    }
-                else:
-                    logger.error("❌ Failed to store embeddings in vector database")
-                    return {
-                        "status": "error",
-                        "message": "Failed to store embeddings",
-                        "documents_processed": processed_count,
-                        "chunks_created": len(all_chunks),
-                        "action": "embedding_failed"
-                    }
-            else:
-                logger.warning("⚠️ No chunks generated from documents")
+            # Check results
+            processed_docs = final_state.get("processed_documents", [])
+            chunks_created = len(final_state.get("document_chunks", []))
+            embeddings_generated = final_state.get("embeddings_generated", False)
+            
+            ingested_count = sum(1 for d in processed_docs if d.get("ingest_status") == "ingested")
+            skipped_count = sum(1 for d in processed_docs if d.get("ingest_status") == "skipped")
+            error_count = sum(1 for d in processed_docs if d.get("ingest_status") == "error")
+            
+            existing_chunks = self.vector_store.get_all_chunks()
+            
+            if chunks_created > 0 and embeddings_generated:
                 return {
-                    "status": "warning",
-                    "message": "No chunks generated from documents", 
+                    "status": "success",
+                    "message": f"Successfully processed {ingested_count} documents (skipped {skipped_count}, errors {error_count})",
+                    "documents_processed": ingested_count,
+                    "chunks_created": chunks_created,
+                    "chunks_found": len(existing_chunks),
+                    "action": "chunked"
+                }
+            elif chunks_created == 0 and not error_count:
+                return {
+                    "status": "success",
+                    "message": f"All {skipped_count} documents are already up to date",
                     "documents_processed": 0,
                     "chunks_created": 0,
-                    "action": "no_chunks"
+                    "chunks_found": len(existing_chunks),
+                    "action": "skipped"
+                }
+            else:
+                return {
+                    "status": "warning" if error_count > 0 else "success",
+                    "message": f"Document initialization completed: {skipped_count} skipped, {ingested_count} ingested, {error_count} errors",
+                    "documents_processed": ingested_count,
+                    "chunks_created": chunks_created,
+                    "chunks_found": len(existing_chunks),
+                    "action": "warning" if error_count > 0 else "skipped"
                 }
                 
         except Exception as e:
