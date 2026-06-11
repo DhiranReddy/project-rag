@@ -1,58 +1,35 @@
-# Complete RAG System Requirements
-# =================================
+# RAG System Dependencies
+# =======================
 
-# Core Dependencies
+# Core
 python-dotenv>=1.0.0
-pandas>=2.0.0
 numpy>=1.24.0
+pandas>=2.0.0
 
-# FastAPI & Web Framework
+# FastAPI
 fastapi>=0.104.0
 uvicorn[standard]>=0.24.0
 pydantic>=2.5.0
-
-# HTTP Client & File Operations
-aiohttp>=3.12.0
-aiofiles>=25.1.0
-requests>=2.31.0
+python-multipart>=0.0.5
 
 # Document Processing
 pypdf>=3.0.0
 python-docx>=1.1.0
 beautifulsoup4>=4.12.0
 
-# LangChain Framework & LangGraph
+# LangChain
 langchain>=0.1.0
 langchain-core>=0.1.0
-langchain-community>=0.0.20
 langchain-openai>=0.0.8
 langchain-huggingface>=0.0.3
 langchain-text-splitters>=0.0.1
-langgraph>=0.0.40
 
 # Vector Database
 pymongo>=4.6.0
-motor>=3.3.0
 
-# Azure OpenAI Integration
+# Azure OpenAI
 openai>=1.12.0
 
-# Hugging Face Integration
+# Hugging Face
 huggingface-hub>=0.23.0
 sentence-transformers>=2.7.0
-
-# Text Processing
-tiktoken>=0.5.2
-
-# Web Support
-requests>=2.31.0
-
-# Optional: Development & Visualization Tools
-matplotlib>=3.7.0
-graphviz>=0.20.0
-jupyter>=1.0.0
-jupyterlab>=4.0.0
-
-# Optional: Testing
-pytest>=7.4.0
-pytest-asyncio>=0.21.0
