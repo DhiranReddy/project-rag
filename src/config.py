@@ -31,9 +31,9 @@ class Settings:
 
     # Hugging Face
     huggingface_api_token: str = field(default_factory=lambda: os.getenv("HUGGINGFACEHUB_API_TOKEN", os.getenv("HF_TOKEN", "")))
-    huggingface_chat_model: str = field(default_factory=lambda: os.getenv("HUGGINGFACE_CHAT_MODEL", "HuggingFaceH4/zephyr-7b-beta"))
+    huggingface_chat_model: str = field(default_factory=lambda: os.getenv("HUGGINGFACE_CHAT_MODEL", "openai/gpt-oss-20b:fastest"))
     huggingface_embedding_model: str = field(default_factory=lambda: os.getenv("HUGGINGFACE_EMBEDDING_MODEL", "sentence-transformers/all-MiniLM-L6-v2"))
-    huggingface_task: str = field(default_factory=lambda: os.getenv("HUGGINGFACE_TASK", "text-generation"))
+    huggingface_task: str = field(default_factory=lambda: os.getenv("HUGGINGFACE_TASK", "chat-completion").strip().lower())
     model_temperature: float = field(default_factory=lambda: float(os.getenv("MODEL_TEMPERATURE", "0.3")))
 
     # MongoDB
@@ -79,5 +79,7 @@ class Settings:
         else:
             if not self.huggingface_api_token or self.huggingface_api_token.startswith("your-"):
                 raise ValueError("Hugging Face provider requires HUGGINGFACEHUB_API_TOKEN")
+            if self.huggingface_task not in {"text-generation", "chat-completion", "conversational", "chat"}:
+                raise ValueError("HUGGINGFACE_TASK must be 'text-generation' or 'chat-completion'")
 
         logger.info("Settings loaded: provider=%s, db=%s, documents=%s", self.model_provider, self.mongodb_database_name, self.documents_folder)

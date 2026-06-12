@@ -6,7 +6,7 @@ Provides REST API endpoints for document management and querying.
 import logging
 import time
 from pathlib import Path
-from typing import List, Optional
+from typing import Any, List, Optional
 
 from fastapi import FastAPI, HTTPException, UploadFile, File
 from fastapi.middleware.cors import CORSMiddleware
@@ -193,6 +193,7 @@ def _generate_answer(question: str, context: str, settings: Settings) -> str:
     try:
         if settings.model_provider == "azure":
             from langchain_openai import AzureChatOpenAI
+            from langchain_core.messages import HumanMessage, SystemMessage
 
             llm = AzureChatOpenAI(
                 azure_endpoint=settings.azure_openai_endpoint,
@@ -201,25 +202,79 @@ def _generate_answer(question: str, context: str, settings: Settings) -> str:
                 azure_deployment=settings.chat_deployment,
                 temperature=settings.model_temperature,
             )
+            resp = llm.invoke([SystemMessage(content=system_prompt), HumanMessage(content=user_prompt)])
+            return resp.content
         else:
-            from langchain_huggingface import ChatHuggingFace, HuggingFaceEndpoint
-
-            llm = ChatHuggingFace(
-                llm=HuggingFaceEndpoint(
-                    repo_id=settings.huggingface_chat_model,
-                    huggingfacehub_api_token=settings.huggingface_api_token,
-                    task=settings.huggingface_task,
-                    temperature=settings.model_temperature,
-                    max_new_tokens=1024,
-                )
-            )
-
-        from langchain_core.messages import HumanMessage, SystemMessage
-        resp = llm.invoke([SystemMessage(content=system_prompt), HumanMessage(content=user_prompt)])
-        return resp.content
+            return _generate_huggingface_answer(system_prompt, user_prompt, settings)
     except Exception as e:
-        logger.error("LLM generation failed: %s", e)
-        return f"Error generating response: {e}"
+        error = f"{type(e).__name__}: {e!s}" if str(e) else type(e).__name__
+        logger.exception("LLM generation failed: %s", error)
+        return f"Error generating response: {error}"
+
+
+def _generate_huggingface_answer(system_prompt: str, user_prompt: str, settings: Settings) -> str:
+    """Generate with Hugging Face chat or text-generation models."""
+    from huggingface_hub import InferenceClient
+
+    client = InferenceClient(token=settings.huggingface_api_token, timeout=60)
+    model = settings.huggingface_chat_model
+    task = settings.huggingface_task
+
+    if task in {"chat-completion", "conversational", "chat"}:
+        resp = client.chat_completion(
+            model=model,
+            messages=[
+                {"role": "system", "content": system_prompt},
+                {"role": "user", "content": user_prompt},
+            ],
+            max_tokens=1024,
+            temperature=settings.model_temperature,
+        )
+        content = resp.choices[0].message.content
+        if not content:
+            raise RuntimeError(f"Hugging Face model '{model}' returned an empty response")
+        return content.strip()
+
+    prompt = (
+        f"{system_prompt}\n\n"
+        f"{user_prompt}\n\n"
+        "Answer:"
+    )
+    try:
+        resp = client.text_generation(
+            prompt,
+            model=model,
+            max_new_tokens=512,
+            temperature=settings.model_temperature,
+            return_full_text=False,
+        )
+    except StopIteration as exc:
+        raise ValueError(
+            f"Hugging Face model '{model}' is not available for text-generation through Inference Providers. "
+            "Use a chat-completion model such as 'openai/gpt-oss-20b:fastest', or choose a text-generation "
+            "model with an active provider mapping."
+        ) from exc
+    return _huggingface_text(resp)
+
+
+def _huggingface_text(response: Any) -> str:
+    """Extract text from the shapes returned by huggingface_hub versions/providers."""
+    if isinstance(response, str):
+        return response.strip()
+
+    generated_text = getattr(response, "generated_text", None)
+    if generated_text:
+        return str(generated_text).strip()
+
+    if isinstance(response, list) and response:
+        first = response[0]
+        if isinstance(first, dict):
+            return str(first.get("generated_text", "")).strip()
+        generated_text = getattr(first, "generated_text", None)
+        if generated_text:
+            return str(generated_text).strip()
+
+    return str(response).strip()
 
 
 # ── Entry point ─────────────────────────────────────────────
