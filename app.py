@@ -5,13 +5,18 @@ Provides REST API endpoints for document management and querying.
 
 import logging
 import time
+import uuid
 from pathlib import Path
 from typing import Any, List, Optional
 
-from fastapi import FastAPI, HTTPException, UploadFile, File
+from fastapi import Depends, FastAPI, Header, HTTPException, UploadFile, File
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import FileResponse
+from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
+from pymongo.errors import DuplicateKeyError
 
+from src.auth import create_token, decode_token, hash_password, verify_password
 from src.config import Settings, SUPPORTED_EXTENSIONS
 from src.processor import DocumentProcessor
 from src.vector_store import VectorStore
@@ -55,6 +60,22 @@ class DeleteResponse(BaseModel):
     chunks_deleted: int
 
 
+class AuthRequest(BaseModel):
+    email: str = Field(..., min_length=3, max_length=254)
+    password: str = Field(..., min_length=6, max_length=128)
+    name: Optional[str] = Field(None, max_length=80)
+
+
+class LoginRequest(BaseModel):
+    email: str = Field(..., min_length=3, max_length=254)
+    password: str = Field(..., min_length=1, max_length=128)
+
+
+class AuthResponse(BaseModel):
+    token: str
+    user: dict
+
+
 # ── Application factory ────────────────────────────────────
 
 def create_app() -> FastAPI:
@@ -63,6 +84,9 @@ def create_app() -> FastAPI:
 
     app = FastAPI(title="RAG System API", version="2.0.0")
     app.add_middleware(CORSMiddleware, allow_origins=["*"], allow_methods=["*"], allow_headers=["*"])
+    static_dir = Path(__file__).resolve().parent / "static"
+    if static_dir.exists():
+        app.mount("/static", StaticFiles(directory=static_dir), name="static")
 
     # Lazy-init vector store (connects to MongoDB at startup)
     vs: VectorStore = None
@@ -72,18 +96,9 @@ def create_app() -> FastAPI:
         nonlocal vs
         vs = VectorStore(settings)
         logger.info("Vector store connected")
+        logger.info("Startup folder ingestion skipped because documents are user-specific")
 
-        # Ingest documents from folder if it exists and has files
-        docs = processor.discover_documents(settings.documents_folder)
-        if docs:
-            logger.info("Found %d documents in %s, ingesting...", len(docs), settings.documents_folder)
-            for path in docs:
-                _ingest_file(path, processor, vs, force=False)
-            logger.info("Startup ingestion complete")
-        else:
-            logger.info("No documents found in %s — skipping startup ingestion", settings.documents_folder)
-
-    def _ingest_file(path: str, proc: DocumentProcessor, store: VectorStore, force: bool = False) -> int:
+    def _ingest_file(path: str, proc: DocumentProcessor, store: VectorStore, owner_id: str, force: bool = False) -> int:
         """Chunk a file, embed, and store. Returns number of chunks created."""
         result = proc.process_document(path)
         if result["status"] != "success" or not result["chunks"]:
@@ -92,31 +107,107 @@ def create_app() -> FastAPI:
         filename = result["source_file"]
         file_hash = result["file_hash"]
 
-        if not force and store.is_ingested(filename, file_hash):
+        if not force and store.is_ingested(filename, file_hash, owner_id=owner_id):
             logger.info("Already ingested: %s", filename)
             return 0
 
-        store.delete_document_chunks(filename)
+        for chunk in result["chunks"]:
+            chunk["owner_id"] = owner_id
+            chunk["chunk_id"] = f"{owner_id}_{chunk['chunk_id']}"
+
+        store.delete_document_chunks(filename, owner_id=owner_id)
         store.store_chunks(result["chunks"])
         return len(result["chunks"])
 
+    def _clean_user(user: dict) -> dict:
+        return {
+            "user_id": user["user_id"],
+            "email": user["email"],
+            "name": user.get("name", ""),
+            "created_at": user.get("created_at", 0),
+        }
+
+    def _token_for(user: dict) -> str:
+        return create_token(
+            {"sub": user["user_id"], "email": user["email"]},
+            settings.auth_secret_key,
+            settings.auth_token_hours * 3600,
+        )
+
+    async def current_user(authorization: Optional[str] = Header(None)) -> dict:
+        if not authorization or not authorization.startswith("Bearer "):
+            raise HTTPException(401, "Login required")
+
+        token = authorization.removeprefix("Bearer ").strip()
+        try:
+            payload = decode_token(token, settings.auth_secret_key)
+        except ValueError as exc:
+            raise HTTPException(401, str(exc)) from exc
+
+        user = vs._db["users"].find_one({"user_id": payload.get("sub")}, {"_id": 0, "password_hash": 0})
+        if not user:
+            raise HTTPException(401, "User not found")
+        return user
+
     # ── Routes ──────────────────────────────────────────────
+
+    @app.get("/", include_in_schema=False)
+    async def frontend():
+        index = static_dir / "index.html"
+        if not index.exists():
+            raise HTTPException(404, "Frontend not found")
+        return FileResponse(index)
 
     @app.get("/health")
     async def health():
         return {"status": "healthy", "provider": settings.model_provider, "timestamp": time.time()}
 
+    @app.post("/auth/signup", response_model=AuthResponse)
+    async def signup(req: AuthRequest):
+        email = req.email.strip().lower()
+        if "@" not in email or "." not in email.rsplit("@", 1)[-1]:
+            raise HTTPException(400, "Enter a valid email address")
+
+        user = {
+            "user_id": uuid.uuid4().hex,
+            "email": email,
+            "name": (req.name or email.split("@", 1)[0]).strip(),
+            "password_hash": hash_password(req.password),
+            "created_at": time.time(),
+        }
+        try:
+            vs._db["users"].insert_one(user)
+        except DuplicateKeyError as exc:
+            raise HTTPException(409, "An account with this email already exists") from exc
+
+        return AuthResponse(token=_token_for(user), user=_clean_user(user))
+
+    @app.post("/auth/login", response_model=AuthResponse)
+    async def login(req: LoginRequest):
+        email = req.email.strip().lower()
+        user = vs._db["users"].find_one({"email": email}, {"_id": 0})
+        if not user or not verify_password(req.password, user.get("password_hash", "")):
+            raise HTTPException(401, "Invalid email or password")
+
+        return AuthResponse(token=_token_for(user), user=_clean_user(user))
+
+    @app.get("/auth/me")
+    async def me(user: dict = Depends(current_user)):
+        return {"user": user}
+
     @app.post("/documents/upload", response_model=IngestResponse)
-    async def upload_document(file: UploadFile = File(...)):
+    async def upload_document(file: UploadFile = File(...), user: dict = Depends(current_user)):
         ext = Path(file.filename).suffix.lower()
         if ext not in SUPPORTED_EXTENSIONS:
             raise HTTPException(400, f"Unsupported format. Allowed: {', '.join(sorted(SUPPORTED_EXTENSIONS))}")
 
         content = await file.read()
-        dest = Path(settings.documents_folder) / file.filename
+        user_dir = Path(settings.documents_folder) / user["user_id"]
+        user_dir.mkdir(parents=True, exist_ok=True)
+        dest = user_dir / Path(file.filename).name
         dest.write_bytes(content)
 
-        chunks = _ingest_file(str(dest), processor, vs, force=True)
+        chunks = _ingest_file(str(dest), processor, vs, owner_id=user["user_id"], force=True)
         return IngestResponse(
             status="success",
             message=f"Uploaded and ingested {file.filename}",
@@ -126,9 +217,9 @@ def create_app() -> FastAPI:
         )
 
     @app.get("/documents/list")
-    async def list_documents():
-        sources = vs.get_unique_sources()
-        all_chunks = vs.get_all_chunks()
+    async def list_documents(user: dict = Depends(current_user)):
+        sources = vs.get_unique_sources(owner_id=user["user_id"])
+        all_chunks = vs.get_all_chunks(owner_id=user["user_id"])
         chunk_count = {}
         for c in all_chunks:
             src = c.get("source_file", "")
@@ -137,21 +228,21 @@ def create_app() -> FastAPI:
         return {"documents": docs, "total": len(docs)}
 
     @app.delete("/documents/{filename}", response_model=DeleteResponse)
-    async def delete_document(filename: str):
-        deleted = vs.delete_document_chunks(filename)
+    async def delete_document(filename: str, user: dict = Depends(current_user)):
+        deleted = vs.delete_document_chunks(filename, owner_id=user["user_id"])
         if deleted == 0:
             raise HTTPException(404, f"Document '{filename}' not found")
         # Remove from disk if present
-        local = Path(settings.documents_folder) / filename
+        local = Path(settings.documents_folder) / user["user_id"] / filename
         if local.exists():
             local.unlink()
         return DeleteResponse(status="success", message=f"Deleted {filename}", chunks_deleted=deleted)
 
     @app.post("/query", response_model=QueryResponse)
-    async def query(req: QueryRequest):
+    async def query(req: QueryRequest, user: dict = Depends(current_user)):
         start = time.time()
 
-        results = vs.search(req.question, top_k=req.top_k)
+        results = vs.search(req.question, top_k=req.top_k, owner_id=user["user_id"])
         context_parts = [f"[Source {i+1}: {r['source_file']}]\n{r['text']}" for i, r in enumerate(results)]
         context = "\n\n".join(context_parts)
 
@@ -164,7 +255,7 @@ def create_app() -> FastAPI:
             confidence = 0.0
 
         source_files = list({r["source_file"] for r in results if r.get("source_file")})
-        chunks_total = len(vs.get_all_chunks())
+        chunks_total = len(vs.get_all_chunks(owner_id=user["user_id"]))
 
         return QueryResponse(
             status="success",

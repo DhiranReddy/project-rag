@@ -55,6 +55,10 @@ class Settings:
     # Demo mode
     demo_mode: bool = field(default_factory=lambda: os.getenv("DEMO_MODE", "false").lower() == "true")
 
+    # Auth
+    auth_secret_key: str = field(default_factory=lambda: os.getenv("AUTH_SECRET_KEY", "dev-secret-change-before-deploy"))
+    auth_token_hours: int = field(default_factory=lambda: int(os.getenv("AUTH_TOKEN_HOURS", "24")))
+
     def __post_init__(self):
         # Resolve documents folder to absolute path
         raw = os.getenv("DOCUMENTS_FOLDER", "./documents")

@@ -47,7 +47,9 @@ class VectorStore:
 
     def _ensure_indexes(self):
         self._col.create_index([("source_file", 1), ("chunk_index", 1)])
+        self._col.create_index([("owner_id", 1), ("source_file", 1)])
         self._col.create_index("chunk_id", unique=True)
+        self._db["users"].create_index("email", unique=True)
 
     # ── Embeddings ───────────────────────────────────────────
 
@@ -76,6 +78,7 @@ class VectorStore:
                         "chunk_id": chunk["chunk_id"],
                         "text": chunk["text"],
                         "embedding": emb,
+                        "owner_id": chunk.get("owner_id", ""),
                         "source_file": chunk.get("source_file", ""),
                         "chunk_index": chunk.get("chunk_index", 0),
                         "file_hash": chunk.get("file_hash", ""),
@@ -89,42 +92,54 @@ class VectorStore:
             logger.error("Failed to store chunks: %s", e)
             return False
 
-    def is_ingested(self, filename: str, file_hash: str) -> bool:
-        return self._col.find_one({"source_file": filename, "file_hash": file_hash}) is not None
+    def is_ingested(self, filename: str, file_hash: str, owner_id: str = "") -> bool:
+        query = {"source_file": filename, "file_hash": file_hash}
+        if owner_id:
+            query["owner_id"] = owner_id
+        return self._col.find_one(query) is not None
 
-    def delete_document_chunks(self, filename: str) -> int:
-        result = self._col.delete_many({"source_file": filename})
+    def delete_document_chunks(self, filename: str, owner_id: str = "") -> int:
+        query = {"source_file": filename}
+        if owner_id:
+            query["owner_id"] = owner_id
+        result = self._col.delete_many(query)
         return result.deleted_count
 
-    def get_all_chunks(self) -> List[Dict[str, Any]]:
-        return list(self._col.find({}, {"_id": 0}))
+    def get_all_chunks(self, owner_id: str = "") -> List[Dict[str, Any]]:
+        query = {"owner_id": owner_id} if owner_id else {}
+        return list(self._col.find(query, {"_id": 0}))
 
-    def get_unique_sources(self) -> List[str]:
-        return self._col.distinct("source_file")
+    def get_unique_sources(self, owner_id: str = "") -> List[str]:
+        query = {"owner_id": owner_id} if owner_id else {}
+        return self._col.distinct("source_file", query)
 
     # ── Search ───────────────────────────────────────────────
 
-    def search(self, query: str, top_k: int = None) -> List[Dict[str, Any]]:
+    def search(self, query: str, top_k: int = None, owner_id: str = "") -> List[Dict[str, Any]]:
         """Search for similar chunks. Tries Atlas Vector Search, falls back to in-memory cosine."""
         top_k = top_k or self.settings.top_k_results
         query_emb = self.generate_embeddings([query])[0]
 
         # Try Atlas Vector Search first
         try:
+            vector_stage = {
+                "index": self.settings.vector_search_index_name,
+                "path": "embedding",
+                "queryVector": query_emb,
+                "numCandidates": max(top_k * 10, 100),
+                "limit": top_k,
+            }
+            if owner_id:
+                vector_stage["filter"] = {"owner_id": owner_id}
             pipeline = [
                 {
-                    "$vectorSearch": {
-                        "index": self.settings.vector_search_index_name,
-                        "path": "embedding",
-                        "queryVector": query_emb,
-                        "numCandidates": max(top_k * 10, 100),
-                        "limit": top_k,
-                    }
+                    "$vectorSearch": vector_stage
                 },
                 {
                     "$project": {
                         "chunk_id": 1,
                         "text": 1,
+                        "owner_id": 1,
                         "source_file": 1,
                         "chunk_index": 1,
                         "similarity_score": {"$meta": "vectorSearchScore"},
@@ -135,12 +150,15 @@ class VectorStore:
                 {
                     "chunk_id": d["chunk_id"],
                     "text": d["text"],
+                    "owner_id": d.get("owner_id", ""),
                     "source_file": d.get("source_file", "Unknown"),
                     "similarity_score": d.get("similarity_score", 0.0),
                     "chunk_index": d.get("chunk_index", 0),
                 }
                 for d in self._col.aggregate(pipeline)
             ]
+            if owner_id:
+                results = [r for r in results if r["owner_id"] == owner_id]
             results = [r for r in results if r["similarity_score"] >= self.settings.similarity_threshold]
             if results:
                 logger.info("Atlas search: %d results", len(results))
@@ -150,7 +168,8 @@ class VectorStore:
             logger.warning("Atlas Vector Search unavailable (%s), using fallback", e)
 
         # Fallback: in-memory cosine similarity
-        docs = list(self._col.find({}, {"chunk_id": 1, "text": 1, "embedding": 1, "source_file": 1, "chunk_index": 1}))
+        mongo_query = {"owner_id": owner_id} if owner_id else {}
+        docs = list(self._col.find(mongo_query, {"chunk_id": 1, "text": 1, "embedding": 1, "owner_id": 1, "source_file": 1, "chunk_index": 1}))
         if not docs:
             return []
 
@@ -167,6 +186,7 @@ class VectorStore:
             scored.append({
                 "chunk_id": doc["chunk_id"],
                 "text": doc["text"],
+                "owner_id": doc.get("owner_id", ""),
                 "source_file": doc.get("source_file", "Unknown"),
                 "similarity_score": sim,
                 "chunk_index": doc.get("chunk_index", 0),
