@@ -146,7 +146,7 @@ class VectorStore:
                     }
                 },
             ]
-            results = [
+            raw_results = [
                 {
                     "chunk_id": d["chunk_id"],
                     "text": d["text"],
@@ -158,12 +158,12 @@ class VectorStore:
                 for d in self._col.aggregate(pipeline)
             ]
             if owner_id:
-                results = [r for r in results if r["owner_id"] == owner_id]
-            results = [r for r in results if r["similarity_score"] >= self.settings.similarity_threshold]
+                raw_results = [r for r in raw_results if r["owner_id"] == owner_id]
+            results = [r for r in raw_results if r["similarity_score"] >= self.settings.similarity_threshold]
             if results:
-                logger.info("Atlas search: %d results", len(results))
+                logger.info("Atlas search: %d results above threshold", len(results))
                 return results
-            logger.info("Atlas search returned 0 results above threshold, falling back to in-memory scan")
+            logger.info("Atlas search returned 0 results above threshold, trying in-memory cosine fallback")
         except Exception as e:
             logger.warning("Atlas Vector Search unavailable (%s), using fallback", e)
 
@@ -193,8 +193,14 @@ class VectorStore:
             })
         scored.sort(key=lambda x: x["similarity_score"], reverse=True)
         results = [r for r in scored if r["similarity_score"] >= self.settings.similarity_threshold][:top_k]
-        logger.info("Fallback search: %d results", len(results))
-        return results
+        if results:
+            logger.info("Fallback search: %d results above threshold", len(results))
+            return results
+        
+        # Fallback: return top scored results anyway if no chunks pass threshold
+        fallback_results = scored[:top_k]
+        logger.info("Fallback search: 0 results above threshold. Returning top %d results as fallback", len(fallback_results))
+        return fallback_results
 
     @staticmethod
     def _cosine_similarity(a: np.ndarray, b: np.ndarray) -> float:

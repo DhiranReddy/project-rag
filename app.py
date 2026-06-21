@@ -11,8 +11,7 @@ from typing import Any, List, Optional
 
 from fastapi import Depends, FastAPI, Header, HTTPException, UploadFile, File
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import FileResponse
-from fastapi.staticfiles import StaticFiles
+
 from pydantic import BaseModel, Field
 from pymongo.errors import DuplicateKeyError
 
@@ -26,8 +25,14 @@ logger = logging.getLogger(__name__)
 
 # ── Pydantic models ────────────────────────────────────────
 
+class ChatMessageModel(BaseModel):
+    role: str
+    text: str
+
+
 class QueryRequest(BaseModel):
     question: str = Field(..., min_length=1)
+    history: List[ChatMessageModel] = Field(default_factory=list)
     top_k: Optional[int] = Field(5, ge=1, le=20)
 
 
@@ -76,6 +81,12 @@ class AuthResponse(BaseModel):
     user: dict
 
 
+class UpdateProfileRequest(BaseModel):
+    name: Optional[str] = Field(None, max_length=80)
+    current_password: Optional[str] = Field(None, min_length=6, max_length=128)
+    new_password: Optional[str] = Field(None, min_length=6, max_length=128)
+
+
 # ── Application factory ────────────────────────────────────
 
 def create_app() -> FastAPI:
@@ -84,9 +95,6 @@ def create_app() -> FastAPI:
 
     app = FastAPI(title="RAG System API", version="2.0.0")
     app.add_middleware(CORSMiddleware, allow_origins=["*"], allow_methods=["*"], allow_headers=["*"])
-    static_dir = Path(__file__).resolve().parent / "static"
-    if static_dir.exists():
-        app.mount("/static", StaticFiles(directory=static_dir), name="static")
 
     # Lazy-init vector store (connects to MongoDB at startup)
     vs: VectorStore = None
@@ -151,13 +159,6 @@ def create_app() -> FastAPI:
 
     # ── Routes ──────────────────────────────────────────────
 
-    @app.get("/", include_in_schema=False)
-    async def frontend():
-        index = static_dir / "index.html"
-        if not index.exists():
-            raise HTTPException(404, "Frontend not found")
-        return FileResponse(index)
-
     @app.get("/health")
     async def health():
         return {"status": "healthy", "provider": settings.model_provider, "timestamp": time.time()}
@@ -194,6 +195,30 @@ def create_app() -> FastAPI:
     @app.get("/auth/me")
     async def me(user: dict = Depends(current_user)):
         return {"user": user}
+
+    @app.post("/auth/update")
+    async def update_profile(req: UpdateProfileRequest, user: dict = Depends(current_user)):
+        update_data = {}
+        if req.name is not None:
+            new_name = req.name.strip()
+            if not new_name:
+                raise HTTPException(400, "Name cannot be empty")
+            update_data["name"] = new_name
+            
+        if req.new_password:
+            if not req.current_password:
+                raise HTTPException(400, "Current password is required to change password")
+            db_user = vs._db["users"].find_one({"user_id": user["user_id"]})
+            if not db_user or not verify_password(req.current_password, db_user.get("password_hash", "")):
+                raise HTTPException(400, "Incorrect current password")
+            update_data["password_hash"] = hash_password(req.new_password)
+            
+        if not update_data:
+            return {"status": "success", "message": "No changes requested", "user": _clean_user(user)}
+            
+        vs._db["users"].update_one({"user_id": user["user_id"]}, {"$set": update_data})
+        updated_user = vs._db["users"].find_one({"user_id": user["user_id"]}, {"_id": 0, "password_hash": 0})
+        return {"status": "success", "message": "Profile updated successfully", "user": _clean_user(updated_user)}
 
     @app.post("/documents/upload", response_model=IngestResponse)
     async def upload_document(file: UploadFile = File(...), user: dict = Depends(current_user)):
@@ -248,7 +273,7 @@ def create_app() -> FastAPI:
 
         # Generate answer using LLM
         if results and context:
-            answer = _generate_answer(req.question, context, settings)
+            answer = _generate_answer(req.question, context, req.history, settings)
             confidence = sum(r["similarity_score"] for r in results) / len(results)
         else:
             answer = f"No relevant documents found for: '{req.question}'"
@@ -270,21 +295,23 @@ def create_app() -> FastAPI:
     return app
 
 
-def _generate_answer(question: str, context: str, settings: Settings) -> str:
+def _generate_answer(question: str, context: str, history: List[ChatMessageModel], settings: Settings) -> str:
     """Generate an answer using the configured LLM."""
     if settings.demo_mode:
         return f"[DEMO MODE] Based on {len(context)} chars of context, here is the answer about: {question}"
 
     system_prompt = (
-        "You are a RAG assistant. Answer ONLY based on the provided document context. "
-        "Do not use general knowledge. If the context is insufficient, say so."
+        "You are a detailed and comprehensive RAG assistant. Provide thorough, well-structured, and complete answers "
+        "based strictly on the provided document context. Elaborate on key terms, list relevant facts, and provide context "
+        "where possible using bullet points or paragraphs. Do not use external general knowledge. "
+        "If the context is insufficient, state that clearly."
     )
     user_prompt = f"Context:\n{context}\n\nQuestion: {question}"
 
     try:
         if settings.model_provider == "azure":
             from langchain_openai import AzureChatOpenAI
-            from langchain_core.messages import HumanMessage, SystemMessage
+            from langchain_core.messages import HumanMessage, SystemMessage, AIMessage
 
             llm = AzureChatOpenAI(
                 azure_endpoint=settings.azure_openai_endpoint,
@@ -293,17 +320,26 @@ def _generate_answer(question: str, context: str, settings: Settings) -> str:
                 azure_deployment=settings.chat_deployment,
                 temperature=settings.model_temperature,
             )
-            resp = llm.invoke([SystemMessage(content=system_prompt), HumanMessage(content=user_prompt)])
+            lc_messages = []
+            lc_messages.append(SystemMessage(content=system_prompt))
+            for h in history[-6:]:
+                role = h.role.strip().lower()
+                if role == "assistant":
+                    lc_messages.append(AIMessage(content=h.text))
+                else:
+                    lc_messages.append(HumanMessage(content=h.text))
+            lc_messages.append(HumanMessage(content=user_prompt))
+            resp = llm.invoke(lc_messages)
             return resp.content
         else:
-            return _generate_huggingface_answer(system_prompt, user_prompt, settings)
+            return _generate_huggingface_answer(system_prompt, user_prompt, history, settings)
     except Exception as e:
         error = f"{type(e).__name__}: {e!s}" if str(e) else type(e).__name__
         logger.exception("LLM generation failed: %s", error)
         return f"Error generating response: {error}"
 
 
-def _generate_huggingface_answer(system_prompt: str, user_prompt: str, settings: Settings) -> str:
+def _generate_huggingface_answer(system_prompt: str, user_prompt: str, history: List[ChatMessageModel], settings: Settings) -> str:
     """Generate with Hugging Face chat or text-generation models."""
     from huggingface_hub import InferenceClient
 
@@ -312,12 +348,16 @@ def _generate_huggingface_answer(system_prompt: str, user_prompt: str, settings:
     task = settings.huggingface_task
 
     if task in {"chat-completion", "conversational", "chat"}:
+        hf_messages = []
+        hf_messages.append({"role": "system", "content": system_prompt})
+        for h in history[-6:]:
+            role = "assistant" if h.role.strip().lower() == "assistant" else "user"
+            hf_messages.append({"role": role, "content": h.text})
+        hf_messages.append({"role": "user", "content": user_prompt})
+
         resp = client.chat_completion(
             model=model,
-            messages=[
-                {"role": "system", "content": system_prompt},
-                {"role": "user", "content": user_prompt},
-            ],
+            messages=hf_messages,
             max_tokens=1024,
             temperature=settings.model_temperature,
         )
@@ -326,8 +366,14 @@ def _generate_huggingface_answer(system_prompt: str, user_prompt: str, settings:
             raise RuntimeError(f"Hugging Face model '{model}' returned an empty response")
         return content.strip()
 
+    history_str = ""
+    for h in history[-6:]:
+        prefix = "User" if h.role.strip().lower() == "user" else "Assistant"
+        history_str += f"{prefix}: {h.text}\n\n"
+
     prompt = (
         f"{system_prompt}\n\n"
+        f"Conversation History:\n{history_str}"
         f"{user_prompt}\n\n"
         "Answer:"
     )

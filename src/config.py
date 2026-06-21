@@ -31,7 +31,7 @@ class Settings:
 
     # Hugging Face
     huggingface_api_token: str = field(default_factory=lambda: os.getenv("HUGGINGFACEHUB_API_TOKEN", os.getenv("HF_TOKEN", "")))
-    huggingface_chat_model: str = field(default_factory=lambda: os.getenv("HUGGINGFACE_CHAT_MODEL", "openai/gpt-oss-20b:fastest"))
+    huggingface_chat_model: str = field(default_factory=lambda: os.getenv("HUGGINGFACE_CHAT_MODEL", "meta-llama/Meta-Llama-3-8B-Instruct"))
     huggingface_embedding_model: str = field(default_factory=lambda: os.getenv("HUGGINGFACE_EMBEDDING_MODEL", "sentence-transformers/all-MiniLM-L6-v2"))
     huggingface_task: str = field(default_factory=lambda: os.getenv("HUGGINGFACE_TASK", "chat-completion").strip().lower())
     model_temperature: float = field(default_factory=lambda: float(os.getenv("MODEL_TEMPERATURE", "0.3")))
@@ -68,6 +68,12 @@ class Settings:
         else:
             self.documents_folder = raw
         os.makedirs(self.documents_folder, exist_ok=True)
+
+        # Auto-generate secure token key if default or empty
+        if not self.auth_secret_key or self.auth_secret_key == "dev-secret-change-before-deploy":
+            import secrets
+            self.auth_secret_key = secrets.token_hex(32)
+            logger.warning("AUTH_SECRET_KEY was not configured securely. Auto-generated a secure transient token key for this session.")
 
         # Replace password placeholder
         if self.mongodb_password and "<db_password>" in self.mongodb_connection_string:
