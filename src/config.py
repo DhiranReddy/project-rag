@@ -59,6 +59,12 @@ class Settings:
     auth_secret_key: str = field(default_factory=lambda: os.getenv("AUTH_SECRET_KEY", "dev-secret-change-before-deploy"))
     auth_token_hours: int = field(default_factory=lambda: int(os.getenv("AUTH_TOKEN_HOURS", "24")))
 
+    # Appwrite Settings
+    appwrite_endpoint: str = field(default_factory=lambda: os.getenv("APPWRITE_ENDPOINT", "https://cloud.appwrite.io/v1").strip())
+    appwrite_project_id: str = field(default_factory=lambda: os.getenv("APPWRITE_PROJECT_ID", "").strip())
+    appwrite_api_key: str = field(default_factory=lambda: os.getenv("APPWRITE_API_KEY", "").strip())
+    appwrite_bucket_id: str = field(default_factory=lambda: os.getenv("APPWRITE_BUCKET_ID", "").strip())
+
     def __post_init__(self):
         # Resolve documents folder to absolute path
         raw = os.getenv("DOCUMENTS_FOLDER", "./documents")

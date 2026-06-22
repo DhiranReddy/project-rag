@@ -19,6 +19,7 @@ from src.auth import create_token, decode_token, hash_password, verify_password
 from src.config import Settings, SUPPORTED_EXTENSIONS
 from src.processor import DocumentProcessor
 from src.vector_store import VectorStore
+from src.storage import AppwriteStorage
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s - %(name)s - %(levelname)s - %(message)s")
 logger = logging.getLogger(__name__)
@@ -92,6 +93,7 @@ class UpdateProfileRequest(BaseModel):
 def create_app() -> FastAPI:
     settings = Settings()
     processor = DocumentProcessor(settings)
+    storage_client = AppwriteStorage(settings)
 
     app = FastAPI(title="RAG System API", version="2.0.0")
     app.add_middleware(CORSMiddleware, allow_origins=["*"], allow_methods=["*"], allow_headers=["*"])
@@ -226,13 +228,44 @@ def create_app() -> FastAPI:
         if ext not in SUPPORTED_EXTENSIONS:
             raise HTTPException(400, f"Unsupported format. Allowed: {', '.join(sorted(SUPPORTED_EXTENSIONS))}")
 
+        # 1. Save locally to a temp path for processing
         content = await file.read()
         user_dir = Path(settings.documents_folder) / user["user_id"]
         user_dir.mkdir(parents=True, exist_ok=True)
         dest = user_dir / Path(file.filename).name
         dest.write_bytes(content)
 
-        chunks = _ingest_file(str(dest), processor, vs, owner_id=user["user_id"], force=True)
+        appwrite_file_id = None
+        # 2. Upload to Appwrite Storage if enabled
+        if storage_client.enabled:
+            try:
+                appwrite_file_id = f"file_{uuid.uuid4().hex[:20]}"
+                storage_client.upload_file(str(dest), appwrite_file_id)
+                # Save metadata record in MongoDB
+                vs._db["files"].replace_one(
+                    {"owner_id": user["user_id"], "filename": file.filename},
+                    {
+                        "owner_id": user["user_id"],
+                        "filename": file.filename,
+                        "appwrite_file_id": appwrite_file_id,
+                        "uploaded_at": time.time(),
+                    },
+                    upsert=True
+                )
+            except Exception as e:
+                # Cleanup temp file and raise
+                if dest.exists():
+                    dest.unlink()
+                raise HTTPException(500, f"Failed to store file in cloud: {e}")
+
+        # 3. Chunk and ingest
+        try:
+            chunks = _ingest_file(str(dest), processor, vs, owner_id=user["user_id"], force=True)
+        finally:
+            # If Appwrite is active, we no longer need the local file copy
+            if storage_client.enabled and dest.exists():
+                dest.unlink()
+
         return IngestResponse(
             status="success",
             message=f"Uploaded and ingested {file.filename}",
@@ -254,13 +287,25 @@ def create_app() -> FastAPI:
 
     @app.delete("/documents/{filename}", response_model=DeleteResponse)
     async def delete_document(filename: str, user: dict = Depends(current_user)):
+        # Find any metadata mapping to get Appwrite file id
+        file_record = vs._db["files"].find_one({"owner_id": user["user_id"], "filename": filename})
+        
+        # Delete from vector store chunks
         deleted = vs.delete_document_chunks(filename, owner_id=user["user_id"])
-        if deleted == 0:
-            raise HTTPException(404, f"Document '{filename}' not found")
-        # Remove from disk if present
+        
+        # Delete from Appwrite Storage if mapped
+        if file_record and file_record.get("appwrite_file_id"):
+            storage_client.delete_file(file_record["appwrite_file_id"])
+            vs._db["files"].delete_one({"_id": file_record["_id"]})
+        
+        # Fallback local file deletion
         local = Path(settings.documents_folder) / user["user_id"] / filename
         if local.exists():
             local.unlink()
+            
+        if deleted == 0 and not file_record:
+            raise HTTPException(404, f"Document '{filename}' not found")
+            
         return DeleteResponse(status="success", message=f"Deleted {filename}", chunks_deleted=deleted)
 
     @app.post("/query", response_model=QueryResponse)
