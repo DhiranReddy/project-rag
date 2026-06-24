@@ -60,18 +60,6 @@ class DocumentProcessor:
 
         return {"chunks": chunks, "file_hash": file_hash, "total_chunks": len(texts), "source_file": source, "status": "success"}
 
-    def discover_documents(self, folder: str) -> List[str]:
-        """Discover all supported documents in a folder."""
-        docs = []
-        folder_path = Path(folder)
-        if not folder_path.exists():
-            logger.warning("Documents folder not found: %s", folder)
-            return docs
-        for f in folder_path.rglob("*"):
-            if f.is_file() and f.suffix.lower() in SUPPORTED_EXTENSIONS and not f.name.startswith("."):
-                docs.append(str(f))
-        return docs
-
     # --- Private readers ---
 
     def _read_text(self, path: str) -> str:

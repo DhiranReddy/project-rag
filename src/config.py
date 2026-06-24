@@ -50,9 +50,6 @@ class Settings:
     chunk_overlap: int = field(default_factory=lambda: int(os.getenv("CHUNK_OVERLAP", "200")))
     top_k_results: int = field(default_factory=lambda: int(os.getenv("DEFAULT_TOP_K", "5")))
 
-    # Documents folder
-    documents_folder: str = field(default="")
-
     # Demo mode
     demo_mode: bool = field(default_factory=lambda: os.getenv("DEMO_MODE", "false").lower() == "true")
 
@@ -67,15 +64,6 @@ class Settings:
     appwrite_bucket_id: str = field(default_factory=lambda: os.getenv("APPWRITE_BUCKET_ID", "").strip())
 
     def __post_init__(self):
-        # Resolve documents folder to absolute path
-        raw = os.getenv("DOCUMENTS_FOLDER", "./documents")
-        if not os.path.isabs(raw):
-            project_root = Path(__file__).resolve().parent.parent
-            self.documents_folder = str(project_root / raw.lstrip("./"))
-        else:
-            self.documents_folder = raw
-        os.makedirs(self.documents_folder, exist_ok=True)
-
         # Auto-generate secure token key if default or empty
         if not self.auth_secret_key or self.auth_secret_key == "dev-secret-change-before-deploy":
             import secrets
@@ -99,4 +87,4 @@ class Settings:
             if self.huggingface_task not in {"text-generation", "chat-completion", "conversational", "chat"}:
                 raise ValueError("HUGGINGFACE_TASK must be 'text-generation' or 'chat-completion'")
 
-        logger.info("Settings loaded: provider=%s, db=%s, documents=%s", self.model_provider, self.mongodb_database_name, self.documents_folder)
+        logger.info("Settings loaded: provider=%s, db=%s", self.model_provider, self.mongodb_database_name)

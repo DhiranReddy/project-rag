@@ -21,7 +21,6 @@ project-rag/
 │   ├── config.py            # Settings validation & directory builders
 │   ├── processor.py         # Multi-format document parser and text splitter
 │   └── vector_store.py      # MongoDB Atlas vector / Fallback cosine scans
-├── documents/               # Storage for uploaded files (user-segregated)
 ├── .env.example             # Template for configuration environment variables
 ├── app.py                   # FastAPI main route registrations
 ├── Dockerfile               # Build configuration for API server container

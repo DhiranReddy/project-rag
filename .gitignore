@@ -106,28 +106,12 @@ processed_documents/
 
 # MongoDB
 *.mongodb
-
-# Document uploads (optional - keep sample docs)
-documents/*.pdf
-documents/*.docx
-documents/*.doc
-# Keep sample/demo files
-!documents/sample_*
-!documents/demo_*
-!documents/*.txt
-!documents/*.md
-
 # Temporary files
 tmp/
 temp/
 *.tmp
 *.temp
 
-# Documents that shouldn't be in version control
-documents_backup/
-personal_documents/
-
-# Model files (can be large)
 *.model
 *.bin
 *.safetensors

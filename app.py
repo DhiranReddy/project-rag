@@ -228,42 +228,49 @@ def create_app() -> FastAPI:
         if ext not in SUPPORTED_EXTENSIONS:
             raise HTTPException(400, f"Unsupported format. Allowed: {', '.join(sorted(SUPPORTED_EXTENSIONS))}")
 
-        # 1. Save locally to a temp path for processing
+        # 1. Save locally to a temp path (system /tmp) for processing
+        import tempfile
         content = await file.read()
-        user_dir = Path(settings.documents_folder) / user["user_id"]
-        user_dir.mkdir(parents=True, exist_ok=True)
-        dest = user_dir / Path(file.filename).name
+        
+        # Use system temp directory which is guaranteed to be writable by non-root users
+        temp_dir = Path(tempfile.gettempdir()) / "rag_uploads" / user["user_id"]
+        temp_dir.mkdir(parents=True, exist_ok=True)
+        dest = temp_dir / Path(file.filename).name
         dest.write_bytes(content)
 
+        # 2. Upload to Appwrite Storage (required)
+        if not storage_client.enabled:
+            if dest.exists():
+                dest.unlink()
+            raise HTTPException(500, "Cloud storage backend is disabled. Please configure Appwrite credentials.")
+
         appwrite_file_id = None
-        # 2. Upload to Appwrite Storage if enabled
-        if storage_client.enabled:
-            try:
-                appwrite_file_id = f"file_{uuid.uuid4().hex[:20]}"
-                storage_client.upload_file(str(dest), appwrite_file_id)
-                # Save metadata record in MongoDB
-                vs._db["files"].replace_one(
-                    {"owner_id": user["user_id"], "filename": file.filename},
-                    {
-                        "owner_id": user["user_id"],
-                        "filename": file.filename,
-                        "appwrite_file_id": appwrite_file_id,
-                        "uploaded_at": time.time(),
-                    },
-                    upsert=True
-                )
-            except Exception as e:
-                # Cleanup temp file and raise
-                if dest.exists():
-                    dest.unlink()
-                raise HTTPException(500, f"Failed to store file in cloud: {e}")
+        try:
+            appwrite_file_id = f"file_{uuid.uuid4().hex[:20]}"
+            storage_client.upload_file(str(dest), appwrite_file_id)
+            # Save metadata record in MongoDB
+            vs._db["files"].replace_one(
+                {"owner_id": user["user_id"], "filename": file.filename},
+                {
+                    "owner_id": user["user_id"],
+                    "filename": file.filename,
+                    "appwrite_file_id": appwrite_file_id,
+                    "uploaded_at": time.time(),
+                },
+                upsert=True
+            )
+        except Exception as e:
+            # Cleanup temp file and raise
+            if dest.exists():
+                dest.unlink()
+            raise HTTPException(500, f"Failed to store file in cloud: {e}")
 
         # 3. Chunk and ingest
         try:
             chunks = _ingest_file(str(dest), processor, vs, owner_id=user["user_id"], force=True)
         finally:
-            # If Appwrite is active, we no longer need the local file copy
-            if storage_client.enabled and dest.exists():
+            # Cleanup the temporary upload file
+            if dest.exists():
                 dest.unlink()
 
         return IngestResponse(
@@ -297,11 +304,6 @@ def create_app() -> FastAPI:
         if file_record and file_record.get("appwrite_file_id"):
             storage_client.delete_file(file_record["appwrite_file_id"])
             vs._db["files"].delete_one({"_id": file_record["_id"]})
-        
-        # Fallback local file deletion
-        local = Path(settings.documents_folder) / user["user_id"] / filename
-        if local.exists():
-            local.unlink()
             
         if deleted == 0 and not file_record:
             raise HTTPException(404, f"Document '{filename}' not found")
