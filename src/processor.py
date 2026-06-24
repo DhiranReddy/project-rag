@@ -1,18 +1,7 @@
-"""
-Document processor module.
-Reads files in various formats and splits them into chunks.
-"""
-
 import hashlib
 import logging
 from pathlib import Path
 from typing import Dict, Any, List
-
-import pypdf
-import pandas as pd
-from docx import Document
-from bs4 import BeautifulSoup
-from langchain_text_splitters import RecursiveCharacterTextSplitter
 
 from .config import Settings, SUPPORTED_EXTENSIONS
 
@@ -24,6 +13,7 @@ class DocumentProcessor:
 
     def __init__(self, settings: Settings):
         self.settings = settings
+        from langchain_text_splitters import RecursiveCharacterTextSplitter
         self.splitter = RecursiveCharacterTextSplitter(
             chunk_size=settings.chunk_size,
             chunk_overlap=settings.chunk_overlap,
@@ -91,16 +81,20 @@ class DocumentProcessor:
             return Path(path).read_text(encoding="latin-1")
 
     def _read_pdf(self, path: str) -> str:
+        import pypdf
         with open(path, "rb") as f:
             return "\n".join(page.extract_text() or "" for page in pypdf.PdfReader(f).pages)
 
     def _read_docx(self, path: str) -> str:
+        from docx import Document
         doc = Document(path)
         return "\n".join(p.text for p in doc.paragraphs)
 
     def _read_csv(self, path: str) -> str:
+        import pandas as pd
         return pd.read_csv(path).to_string()
 
     def _read_html(self, path: str) -> str:
+        from bs4 import BeautifulSoup
         with open(path, "r", encoding="utf-8") as f:
             return BeautifulSoup(f.read(), "html.parser").get_text()
