@@ -101,23 +101,40 @@ jobs:
       - name: Checkout Code
         uses: actions/checkout@v4
 
-      - name: Load Secret Name from YAML
-        id: load-secret
+      - name: Load Secret Names from YAML
+        id: load-secrets
         run: |
-          SECRET_NAME=$(python3 -c "
+          API_KEY_NAME=$(python3 -c "
           with open('.github/secrets.yml') as f:
               for line in f:
-                  if 'deploy_hook_secret_name:' in line:
+                  if 'render_api_key_name:' in line:
                       print(line.split(':', 1)[1].strip())
           ")
-          echo "secret_name=$SECRET_NAME" >> $GITHUB_OUTPUT
+          SERVICE_ID_NAME=$(python3 -c "
+          with open('.github/secrets.yml') as f:
+              for line in f:
+                  if 'render_service_id_name:' in line:
+                      print(line.split(':', 1)[1].strip())
+          ")
+          echo "api_key_name=$API_KEY_NAME" >> $GITHUB_OUTPUT
+          echo "service_id_name=$SERVICE_ID_NAME" >> $GITHUB_OUTPUT
 
-      - name: Trigger Render Webhook Deploy
+      - name: Trigger Render REST API Deploy
         env:
-          DECRYPTED_SECRET: ${{ secrets[steps.load-secret.outputs.secret_name] }}
+          RENDER_API_KEY: ${{ secrets[steps.load-secrets.outputs.api_key_name] }}
+          RENDER_SERVICE_ID: ${{ secrets[steps.load-secrets.outputs.service_id_name] }}
         run: |
-          if [ -z "$DECRYPTED_SECRET" ]; then
-            echo "Error: Secret '${{ steps.load-secret.outputs.secret_name }}' is not set in GitHub Secrets. Skipping deploy."
+          if [ -z "$RENDER_API_KEY" ]; then
+            echo "Error: Secret '${{ steps.load-secrets.outputs.api_key_name }}' is not set in GitHub Secrets. Skipping deploy."
             exit 1
           fi
-          curl -f -X POST "$DECRYPTED_SECRET"
+          if [ -z "$RENDER_SERVICE_ID" ]; then
+            echo "Error: Secret '${{ steps.load-secrets.outputs.service_id_name }}' is not set in GitHub Secrets. Skipping deploy."
+            exit 1
+          fi
+          echo "Triggering Render deploy for service: $RENDER_SERVICE_ID..."
+          curl -f -X POST "https://api.render.com/v1/services/$RENDER_SERVICE_ID/deploys" \
+            -H "Authorization: Bearer $RENDER_API_KEY" \
+            -H "Accept: application/json" \
+            -H "Content-Type: application/json" \
+            -d '{}'
