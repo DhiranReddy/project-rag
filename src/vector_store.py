@@ -10,7 +10,6 @@ from typing import List, Dict, Any
 import numpy as np
 from pymongo import MongoClient
 from openai import AzureOpenAI
-from sentence_transformers import SentenceTransformer
 
 from .config import Settings
 
@@ -31,6 +30,7 @@ class VectorStore:
                 self._hf_inference_url = f"https://api-inference.huggingface.co/pipeline/feature-extraction/{settings.huggingface_embedding_model}"
                 logger.info("Using Hugging Face cloud Inference API for embeddings: %s", settings.huggingface_embedding_model)
             else:
+                from sentence_transformers import SentenceTransformer
                 self._embedder = SentenceTransformer(settings.huggingface_embedding_model)
                 self._hf_inference_url = None
             self._openai_client = None

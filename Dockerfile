@@ -1,5 +1,11 @@
 FROM python:3.10-slim
 
+# Force python stdout/stderr to be unbuffered and disable bytecode files
+ENV PYTHONUNBUFFERED=1 \
+    PYTHONDONTWRITEBYTECODE=1 \
+    PYTHONOPTIMIZE=1 \
+    PORT=8000
+
 WORKDIR /app
 
 # Install system dependencies if any package requires compilation
