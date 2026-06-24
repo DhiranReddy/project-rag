@@ -48,5 +48,9 @@ USER appuser
 # Expose backend port
 EXPOSE 8000
 
+# Healthcheck to satisfy security audits (CKV_DOCKER_2)
+HEALTHCHECK --interval=30s --timeout=5s --start-period=5s --retries=3 \
+  CMD python -c "import urllib.request; urllib.request.urlopen('http://localhost:8000/health')" || exit 1
+
 # Start FastAPI server inside virtual environment
 CMD ["python", "main.py"]

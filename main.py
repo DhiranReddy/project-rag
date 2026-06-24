@@ -5,5 +5,6 @@ import uvicorn
 if __name__ == "__main__":
     import os
     is_render = os.getenv("RENDER") is not None
-    print(f"Starting RAG System API (production={is_render}) — http://localhost:8000/docs")
-    uvicorn.run("app:app", host="0.0.0.0", port=8000, reload=not is_render)
+    port = int(os.getenv("PORT", "8000"))
+    print(f"Starting RAG System API (production={is_render}, port={port}) — http://localhost:{port}/docs")
+    uvicorn.run("app:app", host="0.0.0.0", port=port, reload=not is_render)
