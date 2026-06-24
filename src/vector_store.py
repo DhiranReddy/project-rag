@@ -25,10 +25,18 @@ class VectorStore:
 
         # Embedding backend
         if settings.model_provider == "huggingface":
-            self._embedder = SentenceTransformer(settings.huggingface_embedding_model)
+            if settings.huggingface_use_inference_api:
+                self._embedder = None
+                # Create inference endpoint URL
+                self._hf_inference_url = f"https://api-inference.huggingface.co/pipeline/feature-extraction/{settings.huggingface_embedding_model}"
+                logger.info("Using Hugging Face cloud Inference API for embeddings: %s", settings.huggingface_embedding_model)
+            else:
+                self._embedder = SentenceTransformer(settings.huggingface_embedding_model)
+                self._hf_inference_url = None
             self._openai_client = None
         else:
             self._embedder = None
+            self._hf_inference_url = None
             self._openai_client = AzureOpenAI(
                 api_key=settings.azure_openai_api_key,
                 api_version=settings.azure_openai_api_version,
@@ -56,6 +64,31 @@ class VectorStore:
     def generate_embeddings(self, texts: List[str]) -> List[List[float]]:
         if self._embedder:
             return self._embedder.encode(texts, show_progress_bar=False, convert_to_numpy=True).tolist()
+        
+        # Hugging Face cloud Inference API
+        if self._hf_inference_url:
+            import requests
+            headers = {"Authorization": f"Bearer {self.settings.huggingface_api_token}"}
+            # The HF inference api supports batch inputs
+            try:
+                # Truncate inputs or send in batches of 50 to avoid API request timeouts
+                embeddings: List[List[float]] = []
+                for i in range(0, len(texts), 50):
+                    batch = texts[i : i + 50]
+                    resp = requests.post(
+                        self._hf_inference_url,
+                        headers=headers,
+                        json={"inputs": batch, "options": {"wait_for_model": True}},
+                        timeout=30
+                    )
+                    if resp.status_code != 200:
+                        raise RuntimeError(f"Hugging Face Inference API error: {resp.status_code} - {resp.text}")
+                    embeddings.extend(resp.json())
+                return embeddings
+            except Exception as e:
+                logger.error("Failed generating embeddings via HF Inference API: %s", e)
+                raise
+
         # Azure OpenAI batching
         embeddings: List[List[float]] = []
         for i in range(0, len(texts), 50):
