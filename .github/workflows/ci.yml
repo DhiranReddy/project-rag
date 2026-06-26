@@ -6,6 +6,10 @@ on:
   pull_request:
     branches: [ main, master, dev ]
 
+permissions:
+  contents: read
+  packages: write
+
 jobs:
   security-scans:
     runs-on: ubuntu-latest
@@ -84,21 +88,39 @@ jobs:
       - name: Check Python Syntax
         run: python -m compileall -q .
 
-      # Build local image for scanning (runs fast since it does not cross-compile/emulate)
-      - name: Build Local Image for Scanning
-        run: docker build -t project-rag:latest .
+      # Generate lowercase image tag
+      - name: Set Image Name
+        id: image-name
+        run: |
+          REPO=$(echo "${{ github.repository }}" | tr '[:upper:]' '[:lower:]')
+          echo "tag=ghcr.io/$REPO/rag-backend:latest" >> $GITHUB_OUTPUT
+
+      # Log in to GHCR
+      - name: Log in to GitHub Container Registry
+        run: |
+          echo "${{ secrets.GITHUB_TOKEN }}" | docker login ghcr.io -u ${{ github.actor }} --password-stdin
+
+      # Build Docker Image
+      - name: Build Docker Image
+        run: |
+          docker build -t ${{ steps.image-name.outputs.tag }} .
 
       # 7. Trivy: Scan built Docker image for vulnerabilities
       - name: Run Trivy Scanner
         uses: aquasecurity/trivy-action@master
         with:
-          image-ref: 'project-rag:latest'
+          image-ref: ${{ steps.image-name.outputs.tag }}
           format: 'table'
           exit-code: '1'
           ignore-unfixed: true
           vuln-type: 'os,library'
           severity: 'CRITICAL,HIGH'
         continue-on-error: true
+
+      # Push Docker Image to GHCR
+      - name: Push Docker Image to GHCR
+        run: |
+          docker push ${{ steps.image-name.outputs.tag }}
 
   deploy-to-oracle:
     runs-on: ubuntu-latest
@@ -109,11 +131,18 @@ jobs:
       - name: Checkout Code
         uses: actions/checkout@v4
 
-      - name: Compress and Deploy Natively to VM
+      - name: Set Image Name
+        id: image-name
+        run: |
+          REPO=$(echo "${{ github.repository }}" | tr '[:upper:]' '[:lower:]')
+          echo "tag=ghcr.io/$REPO/rag-backend:latest" >> $GITHUB_OUTPUT
+
+      - name: Deploy to OCI VM via SSH
         env:
           SSH_PRIVATE_KEY: ${{ secrets.OCI_SSH_KEY }}
           HOST: ${{ secrets.OCI_HOST }}
           USER: ${{ secrets.OCI_USERNAME }}
+          IMAGE_TAG: ${{ steps.image-name.outputs.tag }}
         run: |
           # Setup SSH key credentials
           mkdir -p ~/.ssh
@@ -121,19 +150,10 @@ jobs:
           chmod 600 ~/.ssh/id_rsa
           ssh-keyscan -H "$HOST" >> ~/.ssh/known_hosts
 
-          # Package codebase (excluding dev envs and git logs to minimize transfer size)
-          tar --exclude='./.venv' --exclude='./.git' --exclude='./__pycache__' -czf ../project-rag.tar.gz .
-
-          # SCP code bundle to remote Oracle VM
-          scp -i ~/.ssh/id_rsa ../project-rag.tar.gz $USER@$HOST:~/project-rag.tar.gz
-
-          # Extract code, run native docker build, and restart container on VM
+          # SSH into VM, authenticate with GHCR, pull and run the pre-built image
           ssh -i ~/.ssh/id_rsa $USER@$HOST "
-            mkdir -p ~/project-rag && \
-            tar -xzf ~/project-rag.tar.gz -C ~/project-rag && \
-            rm ~/project-rag.tar.gz && \
-            cd ~/project-rag && \
-            docker build -t rag-backend:latest . && \
+            echo '${{ secrets.GITHUB_TOKEN }}' | docker login ghcr.io -u '${{ github.actor }}' --password-stdin && \
+            docker pull $IMAGE_TAG && \
             docker stop rag-backend || true && \
             docker rm rag-backend || true && \
             docker run -d \
@@ -141,5 +161,6 @@ jobs:
               --restart always \
               -p 8000:8000 \
               --env-file ~/.env \
-              rag-backend:latest
+              $IMAGE_TAG && \
+            docker logout ghcr.io
           "

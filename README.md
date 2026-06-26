@@ -79,3 +79,76 @@ docker-compose up --build
 ### Querying
 * `POST /query` - Input a question to fetch context and generate a RAG answer.
 * `GET /health` - Fetch API health and provider check.
+
+---
+
+## 🚀 Production Deployment to Oracle Cloud Infrastructure (OCI)
+
+The backend is configured for continuous deployment (CD) via GitHub Actions directly to a remote Oracle Cloud VM instance running Ubuntu 24.04.
+
+### 1. VM Ingress Port Configuration
+For the backend API to be accessible, you must open port `8000` on your OCI Virtual Cloud Network (VCN):
+1. Navigate to the **OCI Console** > **Virtual Cloud Networks**.
+2. Select your VCN and click on **Security Lists**.
+3. Add an **Ingress Rule**:
+   - **Source Type**: `CIDR`
+   - **Source CIDR**: `0.0.0.0/0` (or your specific IP range for restricted access)
+   - **IP Protocol**: `TCP`
+   - **Destination Port Range**: `8000`
+   - **Description**: Allow access to RAG Backend API
+
+---
+
+### 2. Docker Setup on the VM
+Before the CI/CD pipeline can build and deploy the container, Docker must be installed and configured on the VM to run without `sudo` privileges:
+
+1. **Connect to your VM via SSH**:
+   ```bash
+   chmod 400 /path/to/your/ssh-key.key
+   ssh -i /path/to/your/ssh-key.key ubuntu@<YOUR_VM_PUBLIC_IP>
+   ```
+
+2. **Install Docker Engine**:
+   Use the official Docker convenience script to install Docker in one command:
+   ```bash
+   curl -fsSL https://get.docker.com | sh
+   ```
+
+3. **Grant Non-Sudo Permissions to User**:
+   Add the default `ubuntu` user to the `docker` group so that the GitHub Action SSH runner can execute docker commands:
+   ```bash
+   sudo usermod -aG docker $USER && newgrp docker
+   ```
+
+4. **Verify Installation**:
+   Ensure Docker is active and accessible:
+   ```bash
+   docker ps
+   ```
+
+---
+
+### 3. GitHub Secrets Configuration
+To enable the GitHub Actions workflow to log into the VM and push updates, go to your GitHub Repository > **Settings** > **Secrets and variables** > **Actions** and create the following repository secrets:
+
+| Secret Name | Description |
+| :--- | :--- |
+| `OCI_SSH_KEY` | The full private key contents of your SSH key (`.key` or `.pem` file). |
+| `OCI_HOST` | The public IP address of your Oracle VM instance. |
+| `OCI_USERNAME` | The login user for the VM (usually `ubuntu`). |
+
+---
+
+### 4. CI/CD Deployment Architecture
+On every push/pull-request to `main`, `master`, or `dev`, the GitHub Action workflow (`.github/workflows/ci.yml`) executes the following deployment steps:
+
+1. **Local Security Scan**: Checks Python syntax and runs static security scans.
+2. **Build and Tag Image**: Builds the Docker image on the fast GitHub Actions runner (7 GB RAM) and tags it safely with a lowercased name: `ghcr.io/<owner>/<repo>/rag-backend:latest`.
+3. **Scan Built Image**: Runs the Trivy scanner against the built image to audit system packages and libraries.
+4. **Push to GHCR**: Logs in to GitHub Container Registry (GHCR) and pushes the built image.
+5. **VM Deploy (SSH)**: Connects to the remote Oracle VM over SSH and:
+   - Logs in to `ghcr.io` using the temporary `GITHUB_TOKEN`.
+   - Pulls the pre-built image (`docker pull`).
+   - Stops and removes the existing `rag-backend` container if one is running.
+   - Starts the container bound to host port `8000` using the local `.env` configuration file (`~/.env`).
+   - Logs out of `ghcr.io`.
