@@ -126,30 +126,36 @@ class VectorStore:
             return False
 
     def is_ingested(self, filename: str, file_hash: str, owner_id: str = "") -> bool:
-        query = {"source_file": filename, "file_hash": file_hash}
-        if owner_id:
-            query["owner_id"] = owner_id
+        if not owner_id or not isinstance(owner_id, str) or not owner_id.strip():
+            raise ValueError("owner_id must be a non-empty string")
+        query = {"source_file": filename, "file_hash": file_hash, "owner_id": owner_id}
         return self._col.find_one(query) is not None
 
     def delete_document_chunks(self, filename: str, owner_id: str = "") -> int:
-        query = {"source_file": filename}
-        if owner_id:
-            query["owner_id"] = owner_id
+        if not owner_id or not isinstance(owner_id, str) or not owner_id.strip():
+            raise ValueError("owner_id must be a non-empty string")
+        query = {"source_file": filename, "owner_id": owner_id}
         result = self._col.delete_many(query)
         return result.deleted_count
 
     def get_all_chunks(self, owner_id: str = "") -> List[Dict[str, Any]]:
-        query = {"owner_id": owner_id} if owner_id else {}
+        if not owner_id or not isinstance(owner_id, str) or not owner_id.strip():
+            raise ValueError("owner_id must be a non-empty string")
+        query = {"owner_id": owner_id}
         return list(self._col.find(query, {"_id": 0}))
 
     def get_unique_sources(self, owner_id: str = "") -> List[str]:
-        query = {"owner_id": owner_id} if owner_id else {}
+        if not owner_id or not isinstance(owner_id, str) or not owner_id.strip():
+            raise ValueError("owner_id must be a non-empty string")
+        query = {"owner_id": owner_id}
         return self._col.distinct("source_file", query)
 
     # ── Search ───────────────────────────────────────────────
 
     def search(self, query: str, top_k: int = None, owner_id: str = "") -> List[Dict[str, Any]]:
         """Search for similar chunks. Tries Atlas Vector Search, falls back to in-memory cosine."""
+        if not owner_id or not isinstance(owner_id, str) or not owner_id.strip():
+            raise ValueError("owner_id must be a non-empty string")
         top_k = top_k or self.settings.top_k_results
         query_emb = self.generate_embeddings([query])[0]
 
@@ -161,9 +167,8 @@ class VectorStore:
                 "queryVector": query_emb,
                 "numCandidates": max(top_k * 10, 100),
                 "limit": top_k,
+                "filter": {"owner_id": owner_id}
             }
-            if owner_id:
-                vector_stage["filter"] = {"owner_id": owner_id}
             pipeline = [
                 {
                     "$vectorSearch": vector_stage
@@ -190,8 +195,7 @@ class VectorStore:
                 }
                 for d in self._col.aggregate(pipeline)
             ]
-            if owner_id:
-                raw_results = [r for r in raw_results if r["owner_id"] == owner_id]
+            raw_results = [r for r in raw_results if r["owner_id"] == owner_id]
             results = [r for r in raw_results if r["similarity_score"] >= self.settings.similarity_threshold]
             if results:
                 logger.info("Atlas search: %d results above threshold", len(results))
@@ -201,7 +205,7 @@ class VectorStore:
             logger.warning("Atlas Vector Search unavailable (%s), using fallback", e)
 
         # Fallback: in-memory cosine similarity
-        mongo_query = {"owner_id": owner_id} if owner_id else {}
+        mongo_query = {"owner_id": owner_id}
         docs = list(self._col.find(mongo_query, {"chunk_id": 1, "text": 1, "embedding": 1, "owner_id": 1, "source_file": 1, "chunk_index": 1}))
         if not docs:
             return []
