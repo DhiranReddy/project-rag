@@ -122,10 +122,10 @@ jobs:
           ssh-keyscan -H "$HOST" >> ~/.ssh/known_hosts
 
           # Package codebase (excluding dev envs and git logs to minimize transfer size)
-          tar --exclude='./.venv' --exclude='./.git' --exclude='./__pycache__' -czf project-rag.tar.gz .
+          tar --exclude='./.venv' --exclude='./.git' --exclude='./__pycache__' -czf ../project-rag.tar.gz .
 
           # SCP code bundle to remote Oracle VM
-          scp -i ~/.ssh/id_rsa project-rag.tar.gz $USER@$HOST:~/project-rag.tar.gz
+          scp -i ~/.ssh/id_rsa ../project-rag.tar.gz $USER@$HOST:~/project-rag.tar.gz
 
           # Extract code, run native docker build, and restart container on VM
           ssh -i ~/.ssh/id_rsa $USER@$HOST "
