@@ -174,8 +174,7 @@ jobs:
             docker run -d \
               --name rag-backend \
               --restart always \
-              --dns 8.8.8.8 --dns 1.1.1.1 \
-              -p 8000:8000 \
+              --network host \
               --env-file ~/.env \
               $IMAGE_TAG && \
             docker logout ghcr.io
