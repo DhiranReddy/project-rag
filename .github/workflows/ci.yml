@@ -152,10 +152,19 @@ jobs:
 
           # SSH into VM, authenticate with GHCR, pull and run the pre-built image
           ssh -o ServerAliveInterval=30 -o ServerAliveCountMax=120 -i ~/.ssh/id_rsa $USER@$HOST "
-            echo '${{ secrets.GITHUB_TOKEN }}' | docker login ghcr.io -u '${{ github.actor }}' --password-stdin && \
-            docker stop rag-backend || true && \
+            echo 'Clearing VM disk space (system logs & package cache)...' && \
+            sudo journalctl --vacuum-size=50M || true && \
+            sudo apt-get clean || true && \
+            sudo yum clean all || true && \
+            echo 'Stopping and removing old container...' && \
+            docker stop -t 1 rag-backend || true && \
             docker rm -f rag-backend || true && \
-            docker system prune -a -f && \
+            echo 'Restarting Docker daemon to clear locked states...' && \
+            sudo systemctl restart docker || true && \
+            echo 'Pruning Docker system to reclaim disk space...' && \
+            docker system prune -a -f --volumes || true && \
+            echo 'Logging into GHCR and pulling new image...' && \
+            echo '${{ secrets.GITHUB_TOKEN }}' | docker login ghcr.io -u '${{ github.actor }}' --password-stdin && \
             docker pull $IMAGE_TAG && \
             docker run -d \
               --name rag-backend \
