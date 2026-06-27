@@ -30,9 +30,10 @@ class VectorStore:
                 self._hf_inference_url = f"https://api-inference.huggingface.co/pipeline/feature-extraction/{settings.huggingface_embedding_model}"
                 logger.info("Using Hugging Face cloud Inference API for embeddings: %s", settings.huggingface_embedding_model)
             else:
-                from sentence_transformers import SentenceTransformer
-                self._embedder = SentenceTransformer(settings.huggingface_embedding_model)
+                from fastembed import TextEmbedding
+                self._embedder = TextEmbedding(settings.huggingface_embedding_model)
                 self._hf_inference_url = None
+                logger.info("Using local fastembed ONNX embeddings: %s", settings.huggingface_embedding_model)
             self._openai_client = None
         else:
             self._embedder = None
@@ -63,7 +64,8 @@ class VectorStore:
 
     def generate_embeddings(self, texts: List[str]) -> List[List[float]]:
         if self._embedder:
-            return self._embedder.encode(texts, show_progress_bar=False, convert_to_numpy=True).tolist()
+            # fastembed returns a generator of numpy arrays, one per text
+            return [emb.tolist() for emb in self._embedder.embed(texts)]
         
         # Hugging Face cloud Inference API
         if self._hf_inference_url:

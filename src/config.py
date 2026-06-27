@@ -34,7 +34,7 @@ class Settings:
     huggingface_chat_model: str = field(default_factory=lambda: os.getenv("HUGGINGFACE_CHAT_MODEL", "meta-llama/Meta-Llama-3-8B-Instruct"))
     huggingface_embedding_model: str = field(default_factory=lambda: os.getenv("HUGGINGFACE_EMBEDDING_MODEL", "sentence-transformers/all-MiniLM-L6-v2"))
     huggingface_task: str = field(default_factory=lambda: os.getenv("HUGGINGFACE_TASK", "chat-completion").strip().lower())
-    huggingface_use_inference_api: bool = field(default_factory=lambda: os.getenv("HUGGINGFACE_USE_INFERENCE_API", "true").lower() == "true")
+    huggingface_use_inference_api: bool = field(default_factory=lambda: os.getenv("HUGGINGFACE_USE_INFERENCE_API", "false").lower() == "true")
     model_temperature: float = field(default_factory=lambda: float(os.getenv("MODEL_TEMPERATURE", "0.3")))
 
     # MongoDB

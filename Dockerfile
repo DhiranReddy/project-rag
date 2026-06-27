@@ -2,7 +2,8 @@
 FROM python:3.10-slim AS builder
 
 ENV PYTHONDONTWRITEBYTECODE=1 \
-    PYTHONUNBUFFERED=1
+    PYTHONUNBUFFERED=1 \
+    FASTEMBED_CACHE_PATH=/app/models
 
 WORKDIR /app
 
@@ -19,6 +20,10 @@ COPY requirements.txt .
 RUN pip install --no-cache-dir --upgrade pip && \
     pip install --no-cache-dir -r requirements.txt
 
+# Pre-download the ONNX embedding model into the image (no internet needed at runtime)
+RUN mkdir -p /app/models && \
+    python -c "from fastembed import TextEmbedding; list(TextEmbedding('sentence-transformers/all-MiniLM-L6-v2').embed(['warmup']))"
+
 
 # --- RUNNER STAGE ---
 FROM python:3.10-slim AS runner
@@ -28,6 +33,7 @@ ENV PYTHONDONTWRITEBYTECODE=1 \
     PYTHONOPTIMIZE=1 \
     PORT=8000 \
     PATH="/opt/venv/bin:$PATH" \
+    FASTEMBED_CACHE_PATH=/app/models \
     MALLOC_ARENA_MAX=2 \
     PYTHONMALLOC=malloc \
     OMP_NUM_THREADS=1 \
@@ -38,6 +44,9 @@ WORKDIR /app
 
 # Copy virtual environment from builder stage
 COPY --from=builder /opt/venv /opt/venv
+
+# Copy pre-downloaded embedding model cache
+COPY --from=builder /app/models /app/models
 
 # Copy application source files
 COPY app.py main.py ./
