@@ -151,7 +151,7 @@ jobs:
           ssh-keyscan -H "$HOST" >> ~/.ssh/known_hosts
 
           # SSH into VM, authenticate with GHCR, pull and run the pre-built image
-          ssh -i ~/.ssh/id_rsa $USER@$HOST "
+          ssh -o ServerAliveInterval=30 -o ServerAliveCountMax=120 -i ~/.ssh/id_rsa $USER@$HOST "
             echo '${{ secrets.GITHUB_TOKEN }}' | docker login ghcr.io -u '${{ github.actor }}' --password-stdin && \
             docker pull $IMAGE_TAG && \
             docker stop rag-backend || true && \
