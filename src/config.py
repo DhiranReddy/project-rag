@@ -57,6 +57,16 @@ class Settings:
     auth_secret_key: str = field(default_factory=lambda: os.getenv("AUTH_SECRET_KEY", "dev-secret-change-before-deploy"))
     auth_token_hours: int = field(default_factory=lambda: int(os.getenv("AUTH_TOKEN_HOURS", "24")))
 
+    # Razorpay Payments
+    razorpay_key_id: str = field(default_factory=lambda: os.getenv("RAZORPAY_KEY_ID", ""))
+    razorpay_key_secret: str = field(default_factory=lambda: os.getenv("RAZORPAY_KEY_SECRET", ""))
+    razorpay_webhook_secret: str = field(default_factory=lambda: os.getenv("RAZORPAY_WEBHOOK_SECRET", ""))
+    frontend_url: str = field(default_factory=lambda: os.getenv("FRONTEND_URL", "http://localhost:3000"))
+
+    # Rate Limits (free tier)
+    rate_limit_free_uploads: int = field(default_factory=lambda: int(os.getenv("RATE_LIMIT_FREE_UPLOADS", "5")))
+    rate_limit_free_queries: int = field(default_factory=lambda: int(os.getenv("RATE_LIMIT_FREE_QUERIES", "35")))
+
     # Appwrite Settings
     appwrite_endpoint: str = field(default_factory=lambda: os.getenv("APPWRITE_ENDPOINT", "https://cloud.appwrite.io/v1").strip())
     appwrite_project_id: str = field(default_factory=lambda: os.getenv("APPWRITE_PROJECT_ID", "").strip())
