@@ -101,29 +101,25 @@ class VectorStore:
 
     def store_chunks(self, chunks: List[Dict[str, Any]]) -> bool:
         """Generate embeddings and upsert chunks into MongoDB."""
-        try:
-            texts = [c["text"] for c in chunks]
-            embeddings = self.generate_embeddings(texts)
-            for chunk, emb in zip(chunks, embeddings):
-                self._col.replace_one(
-                    {"chunk_id": chunk["chunk_id"]},
-                    {
-                        "chunk_id": chunk["chunk_id"],
-                        "text": chunk["text"],
-                        "embedding": emb,
-                        "owner_id": chunk.get("owner_id", ""),
-                        "source_file": chunk.get("source_file", ""),
-                        "chunk_index": chunk.get("chunk_index", 0),
-                        "file_hash": chunk.get("file_hash", ""),
-                        "timestamp": time.time(),
-                    },
-                    upsert=True,
-                )
-            logger.info("Stored %d chunks", len(chunks))
-            return True
-        except Exception as e:
-            logger.error("Failed to store chunks: %s", e)
-            return False
+        texts = [c["text"] for c in chunks]
+        embeddings = self.generate_embeddings(texts)
+        for chunk, emb in zip(chunks, embeddings):
+            self._col.replace_one(
+                {"chunk_id": chunk["chunk_id"]},
+                {
+                    "chunk_id": chunk["chunk_id"],
+                    "text": chunk["text"],
+                    "embedding": emb,
+                    "owner_id": chunk.get("owner_id", ""),
+                    "source_file": chunk.get("source_file", ""),
+                    "chunk_index": chunk.get("chunk_index", 0),
+                    "file_hash": chunk.get("file_hash", ""),
+                    "timestamp": time.time(),
+                },
+                upsert=True,
+            )
+        logger.info("Stored %d chunks", len(chunks))
+        return True
 
     def is_ingested(self, filename: str, file_hash: str, owner_id: str = "") -> bool:
         if not owner_id or not isinstance(owner_id, str) or not owner_id.strip():

@@ -143,8 +143,10 @@ def create_app() -> FastAPI:
     def _ingest_file(path: str, proc: DocumentProcessor, store: VectorStore, owner_id: str, force: bool = False) -> int:
         """Chunk a file, embed, and store. Returns number of chunks created."""
         result = proc.process_document(path)
-        if result["status"] != "success" or not result["chunks"]:
-            return 0
+        if result["status"] != "success":
+            raise ValueError(f"Document processing failed: {result.get('error', 'Unknown error')}")
+        if not result["chunks"]:
+            raise ValueError("No text content could be extracted from the document.")
 
         filename = result["source_file"]
         file_hash = result["file_hash"]
@@ -303,7 +305,7 @@ def create_app() -> FastAPI:
             chunks = _ingest_file(str(dest), processor, vs, owner_id=user["user_id"], force=True)
         except Exception as e:
             logger.exception("Failed to chunk and ingest file '%s' for user %s: %s", file.filename, user["user_id"], e)
-            raise HTTPException(500, "Failed to parse and index document content.")
+            raise HTTPException(500, f"Failed to parse and index document content: {str(e)}")
         finally:
             # Cleanup the temporary upload file
             if dest.exists():
