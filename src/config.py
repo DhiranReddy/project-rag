@@ -56,6 +56,10 @@ class Settings:
     # Auth
     auth_secret_key: str = field(default_factory=lambda: os.getenv("AUTH_SECRET_KEY", "dev-secret-change-before-deploy"))
     auth_token_hours: int = field(default_factory=lambda: int(os.getenv("AUTH_TOKEN_HOURS", "24")))
+    auth0_domain: str = field(default_factory=lambda: os.getenv("AUTH0_DOMAIN", "").strip())
+    auth0_client_id: str = field(default_factory=lambda: os.getenv("AUTH0_CLIENT_ID", "").strip())
+    auth0_client_secret: str = field(default_factory=lambda: os.getenv("AUTH0_CLIENT_SECRET", "").strip())
+    backend_url: str = field(default_factory=lambda: os.getenv("BACKEND_URL", "http://localhost:8000").strip())
 
     # Razorpay Payments
     razorpay_key_id: str = field(default_factory=lambda: os.getenv("RAZORPAY_KEY_ID", ""))

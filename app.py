@@ -12,7 +12,7 @@ from src.config import Settings
 from src.processor import DocumentProcessor
 from src.vector_store import VectorStore
 from src.storage import AppwriteStorage
-from src.routers import auth, documents, query, payments, usage
+from src.routers import auth, documents, query, payments, usage, oauth
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s - %(name)s - %(levelname)s - %(message)s")
 logger = logging.getLogger(__name__)
@@ -52,6 +52,7 @@ def create_app() -> FastAPI:
     app.include_router(query.router)
     app.include_router(payments.router)
     app.include_router(usage.router)
+    app.include_router(oauth.router)
 
     @app.get("/health", tags=["system"])
     async def health():
