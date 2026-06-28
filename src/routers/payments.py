@@ -108,3 +108,95 @@ async def razorpay_webhook(
             logger.info("User %s upgraded to Pro via Razorpay", user_id)
 
     return {"received": True}
+
+
+@router.post("/create-order")
+async def create_order(
+    request: Request,
+    user: dict = Depends(current_user),
+    settings: Settings = Depends(get_settings),
+):
+    """Create a Razorpay order for Standard Checkout."""
+    logger.info("Razorpay credentials check: Key ID=%s, Secret length=%d", settings.razorpay_key_id, len(settings.razorpay_key_secret) if settings.razorpay_key_secret else 0)
+    if not settings.razorpay_key_id or not settings.razorpay_key_secret:
+        raise HTTPException(503, "Payment processing is not configured")
+    
+    try:
+        body = await request.json()
+    except Exception:
+        body = {}
+        
+    # Amount in paise (minimum 100 paise)
+    amount = body.get("amount", 83000)  # default to 83000 paise (830 INR)
+    if amount < 100:
+        raise HTTPException(400, "Amount must be at least 100 paise")
+        
+    currency = body.get("currency", "INR")
+    receipt = f"rcpt_{int(time.time())}"
+
+    try:
+        client = razorpay.Client(auth=(settings.razorpay_key_id, settings.razorpay_key_secret))
+        order_data = {
+            "amount": amount,
+            "currency": currency,
+            "receipt": receipt,
+        }
+        order = client.order.create(data=order_data)
+        return {
+            "order_id": order["id"],
+            "amount": order["amount"],
+            "currency": order["currency"],
+        }
+    except Exception as e:
+        logger.exception("Razorpay order creation failed: %s", e)
+        raise HTTPException(502, f"Failed to create order: {str(e)}")
+
+
+@router.post("/verify-payment")
+async def verify_payment(
+    request: Request,
+    user: dict = Depends(current_user),
+    settings: Settings = Depends(get_settings),
+    vs: VectorStore = Depends(get_vector_store),
+):
+    """Verify payment signature and upgrade user to Pro tier."""
+    if not settings.razorpay_key_id or not settings.razorpay_key_secret:
+        raise HTTPException(503, "Payment processing is not configured")
+
+    try:
+        body = await request.json()
+    except Exception:
+        raise HTTPException(400, "Invalid JSON payload")
+
+    payment_id = body.get("razorpay_payment_id")
+    order_id = body.get("razorpay_order_id")
+    signature = body.get("razorpay_signature")
+
+    if not payment_id or not order_id or not signature:
+        raise HTTPException(400, "Missing required fields")
+
+    try:
+        # Verify the signature
+        client = razorpay.Client(auth=(settings.razorpay_key_id, settings.razorpay_key_secret))
+        params_dict = {
+            'razorpay_order_id': order_id,
+            'razorpay_payment_id': payment_id,
+            'razorpay_signature': signature
+        }
+        client.utility.verify_payment_signature(params_dict)
+        
+        # Upgrade user to Pro
+        vs._db["users"].update_one(
+            {"user_id": user["user_id"]},
+            {"$set": {
+                "is_pro": True,
+                "razorpay_payment_id": payment_id,
+                "razorpay_order_id": order_id,
+                "pro_since": time.time(),
+            }}
+        )
+        logger.info("User %s upgraded to Pro via verified payment", user["user_id"])
+        return {"status": "success", "message": "Payment verified successfully"}
+    except Exception as e:
+        logger.warning("Razorpay signature verification failed for user %s: %s", user["user_id"], e)
+        raise HTTPException(400, "Invalid signature or verification failed")
