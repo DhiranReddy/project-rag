@@ -42,7 +42,7 @@ class DocumentProcessor:
         if not content.strip():
             return {"chunks": [], "file_hash": "", "error": "No content", "status": "error", "source_file": Path(file_path).name}
 
-        file_hash = hashlib.md5(content.encode()).hexdigest()
+        file_hash = hashlib.sha256(content.encode()).hexdigest()
         texts = self.splitter.split_text(content)
         source = Path(file_path).name
 

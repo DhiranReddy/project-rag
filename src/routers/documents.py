@@ -56,6 +56,11 @@ async def upload_document(
     if ext not in SUPPORTED_EXTENSIONS:
         raise HTTPException(400, f"Unsupported format. Allowed: {', '.join(sorted(SUPPORTED_EXTENSIONS))}")
 
+    # Enforce maximum upload size
+    max_upload_bytes = settings.max_upload_mb * 1024 * 1024
+    if file.size and file.size > max_upload_bytes:
+        raise HTTPException(413, f"File too large. Maximum upload size is {settings.max_upload_mb} MB.")
+
     # Rate limiting check: free users capped at settings.rate_limit_free_uploads
     check_rate_limit(vs._db, user, "uploads", settings.rate_limit_free_uploads)
 
@@ -118,13 +123,14 @@ async def upload_document(
 
 @router.get("/list")
 async def list_documents(user: dict = Depends(current_user), vs: VectorStore = Depends(get_vector_store)):
-    sources = vs.get_unique_sources(owner_id=user["user_id"])
-    all_chunks = vs.get_all_chunks(owner_id=user["user_id"])
-    chunk_count = {}
-    for c in all_chunks:
-        src = c.get("source_file", "")
-        chunk_count[src] = chunk_count.get(src, 0) + 1
-    docs = [DocumentInfo(filename=s, chunks=chunk_count.get(s, 0)) for s in sources]
+    # Use aggregation pipeline to count chunks per source file server-side (O(1) vs O(n))
+    pipeline = [
+        {"$match": {"owner_id": user["user_id"]}},
+        {"$group": {"_id": "$source_file", "chunks": {"$sum": 1}}},
+        {"$sort": {"_id": 1}},
+    ]
+    results = list(vs._col.aggregate(pipeline))
+    docs = [DocumentInfo(filename=r["_id"], chunks=r["chunks"]) for r in results if r["_id"]]
     return {"documents": docs, "total": len(docs)}
 
 

@@ -105,21 +105,27 @@ class VectorStore:
         """Generate embeddings and upsert chunks into MongoDB."""
         texts = [c["text"] for c in chunks]
         embeddings = self.generate_embeddings(texts)
+
+        from pymongo import ReplaceOne
+        operations = []
         for chunk, emb in zip(chunks, embeddings):
-            self._col.replace_one(
-                {"chunk_id": chunk["chunk_id"]},
-                {
-                    "chunk_id": chunk["chunk_id"],
-                    "text": chunk["text"],
-                    "embedding": emb,
-                    "owner_id": chunk.get("owner_id", ""),
-                    "source_file": chunk.get("source_file", ""),
-                    "chunk_index": chunk.get("chunk_index", 0),
-                    "file_hash": chunk.get("file_hash", ""),
-                    "timestamp": time.time(),
-                },
-                upsert=True,
+            doc = {
+                "chunk_id": chunk["chunk_id"],
+                "text": chunk["text"],
+                "embedding": emb,
+                "owner_id": chunk.get("owner_id", ""),
+                "source_file": chunk.get("source_file", ""),
+                "chunk_index": chunk.get("chunk_index", 0),
+                "file_hash": chunk.get("file_hash", ""),
+                "timestamp": time.time(),
+            }
+            operations.append(
+                ReplaceOne({"chunk_id": chunk["chunk_id"]}, doc, upsert=True)
             )
+
+        if operations:
+            self._col.bulk_write(operations, ordered=False)
+
         logger.info("Stored %d chunks", len(chunks))
         return True
 

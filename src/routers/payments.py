@@ -28,8 +28,8 @@ async def create_payment_link(
     try:
         client = razorpay.Client(auth=(settings.razorpay_key_id, settings.razorpay_key_secret))
         payment_link = client.payment_link.create({
-            "amount": 999,  # $9.99 is 999 cents/USD
-            "currency": "USD",
+            "amount": settings.razorpay_pro_amount_paise,
+            "currency": "INR",
             "accept_partial": False,
             "description": "Atlas Pro Subscription - 1 Month",
             "customer": {
@@ -127,7 +127,7 @@ async def create_order(
         body = {}
         
     # Amount in paise (minimum 100 paise)
-    amount = body.get("amount", 83000)  # default to 83000 paise (830 INR)
+    amount = body.get("amount", settings.razorpay_pro_amount_paise)  # default to configured Pro price
     if amount < 100:
         raise HTTPException(400, "Amount must be at least 100 paise")
         
@@ -141,6 +141,7 @@ async def create_order(
             "currency": currency,
             "receipt": receipt,
         }
+        logger.info("Creating Razorpay order with data: %s", order_data)
         order = client.order.create(data=order_data)
         return {
             "order_id": order["id"],

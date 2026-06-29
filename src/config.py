@@ -65,7 +65,11 @@ class Settings:
     razorpay_key_id: str = field(default_factory=lambda: os.getenv("RAZORPAY_KEY_ID", ""))
     razorpay_key_secret: str = field(default_factory=lambda: os.getenv("RAZORPAY_KEY_SECRET", ""))
     razorpay_webhook_secret: str = field(default_factory=lambda: os.getenv("RAZORPAY_WEBHOOK_SECRET", ""))
+    razorpay_pro_amount_paise: int = field(default_factory=lambda: int(os.getenv("RAZORPAY_PRO_AMOUNT_PAISE", "83000")))
     frontend_url: str = field(default_factory=lambda: os.getenv("FRONTEND_URL", "http://localhost:3000"))
+
+    # Upload limits
+    max_upload_mb: int = field(default_factory=lambda: int(os.getenv("MAX_UPLOAD_MB", "50")))
 
     # Rate Limits (free tier)
     rate_limit_free_uploads: int = field(default_factory=lambda: int(os.getenv("RATE_LIMIT_FREE_UPLOADS", "5")))
