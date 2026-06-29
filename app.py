@@ -46,6 +46,7 @@ def create_app() -> FastAPI:
     # Build allowed origins from settings (restrict instead of wildcard)
     allowed_origins = [
         settings.frontend_url,  # Production / configured frontend
+        "https://rag-frontend-eyeg.onrender.com",  # Explicit production frontend URL
     ]
     # Also allow common local dev origins
     for port in ("3000", "5173", "8080"):
