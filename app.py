@@ -29,11 +29,20 @@ def create_app() -> FastAPI:
         app.state.processor = DocumentProcessor(settings)
         app.state.storage = AppwriteStorage(settings)
 
+        from src.services.email_service import EmailService
+        app.state.email_service = EmailService(settings)
+
         # Ensure weekly rate limiting index exists
         app.state.vs._db["rate_limits"].create_index(
             [("user_id", 1), ("date", 1)], unique=True, background=True
         )
-        logger.info("Semantic Search memory and Storage backends connected successfully.")
+
+        # Ensure OTPs have a TTL index to auto-delete expired records
+        app.state.vs._db["otps"].create_index(
+            "expires_at", expireAfterSeconds=0, background=True
+        )
+        app.state.vs._db["otps"].create_index("session_id", unique=True, background=True)
+        logger.info("Semantic Search memory, Storage, and Email backends connected successfully.")
         yield
         # ── Shutdown ──
         logger.info("Application shutting down.")

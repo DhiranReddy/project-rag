@@ -64,3 +64,13 @@ class UpdateProfileRequest(BaseModel):
     name: Optional[str] = Field(None, max_length=80)
     current_password: Optional[str] = Field(None, min_length=6, max_length=128)
     new_password: Optional[str] = Field(None, min_length=6, max_length=128)
+
+
+class VerifyOtpRequest(BaseModel):
+    session_id: str = Field(..., min_length=32, max_length=36)
+    code: str = Field(..., min_length=6, max_length=6)
+
+
+class ResendOtpRequest(BaseModel):
+    session_id: str = Field(..., min_length=32, max_length=36)
+

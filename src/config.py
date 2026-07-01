@@ -81,6 +81,14 @@ class Settings:
     appwrite_api_key: str = field(default_factory=lambda: os.getenv("APPWRITE_API_KEY", "").strip())
     appwrite_bucket_id: str = field(default_factory=lambda: os.getenv("APPWRITE_BUCKET_ID", "").strip())
 
+    # SMTP Email Configuration for OTP Verification
+    smtp_host: str = field(default_factory=lambda: os.getenv("SMTP_HOST", "smtp.gmail.com").strip())
+    smtp_port: int = field(default_factory=lambda: int(os.getenv("SMTP_PORT", "587")))
+    smtp_username: str = field(default_factory=lambda: os.getenv("SMTP_USERNAME", "").strip())
+    smtp_password: str = field(default_factory=lambda: os.getenv("SMTP_PASSWORD", "").strip())
+    smtp_sender: str = field(default_factory=lambda: os.getenv("SMTP_SENDER", "").strip())
+    otp_expiry_minutes: int = field(default_factory=lambda: int(os.getenv("OTP_EXPIRY_MINUTES", "5")))
+
     def __post_init__(self):
         # Auto-generate secure token key if default or empty
         if not self.auth_secret_key or self.auth_secret_key == "dev-secret-change-before-deploy":

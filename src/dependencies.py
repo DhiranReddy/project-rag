@@ -29,6 +29,11 @@ def get_storage(request: Request) -> AppwriteStorage:
     return request.app.state.storage
 
 
+def get_email_service(request: Request):
+    """Retrieve shared EmailService from application state."""
+    return request.app.state.email_service
+
+
 async def current_user(
     authorization: Optional[str] = Header(None),
     settings: Settings = Depends(get_settings),
