@@ -31,7 +31,7 @@ class Settings:
 
     # Hugging Face
     huggingface_api_token: str = field(default_factory=lambda: os.getenv("HUGGINGFACEHUB_API_TOKEN", os.getenv("HF_TOKEN", "")))
-    huggingface_chat_model: str = field(default_factory=lambda: os.getenv("HUGGINGFACE_CHAT_MODEL", "meta-llama/Meta-Llama-3-8B-Instruct"))
+    huggingface_chat_model: str = field(default_factory=lambda: os.getenv("HUGGINGFACE_CHAT_MODEL", "openai/gpt-oss-20b:fastest"))
     huggingface_embedding_model: str = field(default_factory=lambda: os.getenv("HUGGINGFACE_EMBEDDING_MODEL", "sentence-transformers/all-MiniLM-L6-v2"))
     huggingface_task: str = field(default_factory=lambda: os.getenv("HUGGINGFACE_TASK", "chat-completion").strip().lower())
     huggingface_use_inference_api: bool = field(default_factory=lambda: os.getenv("HUGGINGFACE_USE_INFERENCE_API", "false").lower() == "true")
