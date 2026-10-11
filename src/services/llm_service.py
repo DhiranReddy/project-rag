@@ -64,7 +64,9 @@ def generate_answer(question: str, context: str, history: List[ChatMessageModel]
     )
 
     try:
-        if settings.model_provider == "azure":
+        if settings.chat_provider == "groq":
+            return _generate_groq_answer(system_prompt, user_prompt, history, settings)
+        if settings.chat_provider == "azure":
             from langchain_openai import AzureChatOpenAI
             from langchain_core.messages import HumanMessage, SystemMessage, AIMessage
 
@@ -91,6 +93,40 @@ def generate_answer(question: str, context: str, history: List[ChatMessageModel]
     except Exception as e:
         logger.exception("LLM generation failed: %s", e)
         return "The AI engine encountered an error generating a response. Please try again later."
+
+
+def _generate_groq_answer(system_prompt: str, user_prompt: str, history: List[ChatMessageModel], settings: Settings) -> str:
+    """Generate an answer through Groq's OpenAI-compatible chat API."""
+    from openai import OpenAI
+
+    client = OpenAI(
+        api_key=settings.groq_api_key,
+        base_url=settings.groq_base_url.rstrip("/"),
+        timeout=60.0,
+        max_retries=3,
+    )
+    messages = [{"role": "system", "content": system_prompt}]
+    for item in history[-6:]:
+        role = "assistant" if item.role.strip().lower() == "assistant" else "user"
+        messages.append({"role": role, "content": item.text})
+    messages.append({"role": "user", "content": user_prompt})
+
+    extra_body = (
+        {"reasoning_effort": "low"}
+        if settings.groq_model.startswith("openai/gpt-oss")
+        else None
+    )
+    response = client.chat.completions.create(
+        model=settings.groq_model,
+        messages=messages,
+        temperature=settings.model_temperature,
+        max_tokens=1024,
+        extra_body=extra_body,
+    )
+    content = response.choices[0].message.content
+    if not content:
+        raise RuntimeError(f"Groq model '{settings.groq_model}' returned an empty response")
+    return content.strip()
 
 
 def _generate_huggingface_answer(system_prompt: str, user_prompt: str, history: List[ChatMessageModel], settings: Settings) -> str:

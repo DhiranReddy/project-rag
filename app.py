@@ -97,7 +97,8 @@ def create_app() -> FastAPI:
         status = "healthy" if db_ok else "degraded"
         return {
             "status": status,
-            "provider": settings.model_provider,
+            "provider": settings.chat_provider,
+            "embedding_provider": settings.model_provider,
             "database": "connected" if db_ok else "unreachable",
             "storage": "enabled" if app.state.storage.enabled else "disabled",
             "timestamp": time.time(),

@@ -9,6 +9,7 @@ A high-performance FastAPI-based Retrieval-Augmented Generation (RAG) backend. I
 * **MongoDB** - Document chunk storage and distinct collection queries
 * **LangChain Text Splitters** - Text chunking with custom overlaps
 * **Sentence-Transformers** or **Azure OpenAI** - Dynamic vector embedding generation
+* **Groq**, **Hugging Face**, or **Azure OpenAI** - Independently configurable answer generation
 * **PyPDF**, **python-docx**, **pandas**, **BeautifulSoup** - Custom file format parsers
 
 ---
@@ -37,6 +38,17 @@ project-rag/
 Copy `.env.example` to `.env` and fill in your credentials:
 ```bash
 cp .env.example .env
+```
+
+To use local Hugging Face embeddings with Groq for answers:
+
+```env
+MODEL_PROVIDER=huggingface
+CHAT_PROVIDER=groq
+HUGGINGFACE_USE_INFERENCE_API=false
+HUGGINGFACE_EMBEDDING_MODEL=sentence-transformers/all-MiniLM-L6-v2
+GROQ_API_KEY=your-groq-api-key
+GROQ_MODEL=openai/gpt-oss-120b
 ```
 
 ### 2. Local Startup

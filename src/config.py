@@ -22,6 +22,15 @@ class Settings:
     # Model provider: "azure" or "huggingface"
     model_provider: str = field(default_factory=lambda: os.getenv("MODEL_PROVIDER", "azure").strip().lower())
 
+    # Answer-generation provider. Defaults to MODEL_PROVIDER so existing
+    # deployments keep their current behavior. Set to "groq" to retain local
+    # Hugging Face embeddings while generating answers through Groq.
+    chat_provider: str = field(
+        default_factory=lambda: os.getenv(
+            "CHAT_PROVIDER", os.getenv("MODEL_PROVIDER", "azure")
+        ).strip().lower()
+    )
+
     # Azure OpenAI
     azure_openai_endpoint: str = field(default_factory=lambda: os.getenv("AZURE_OPENAI_ENDPOINT", ""))
     azure_openai_api_key: str = field(default_factory=lambda: os.getenv("AZURE_OPENAI_API_KEY", ""))
@@ -36,6 +45,11 @@ class Settings:
     huggingface_task: str = field(default_factory=lambda: os.getenv("HUGGINGFACE_TASK", "chat-completion").strip().lower())
     huggingface_use_inference_api: bool = field(default_factory=lambda: os.getenv("HUGGINGFACE_USE_INFERENCE_API", "false").lower() == "true")
     model_temperature: float = field(default_factory=lambda: float(os.getenv("MODEL_TEMPERATURE", "0.3")))
+
+    # Groq (OpenAI-compatible chat API)
+    groq_api_key: str = field(default_factory=lambda: os.getenv("GROQ_API_KEY", "").strip())
+    groq_model: str = field(default_factory=lambda: os.getenv("GROQ_MODEL", "openai/gpt-oss-120b").strip())
+    groq_base_url: str = field(default_factory=lambda: os.getenv("GROQ_BASE_URL", "https://api.groq.com/openai/v1").strip())
 
     # MongoDB
     mongodb_connection_string: str = field(default_factory=lambda: os.getenv("MONGODB_CONNECTION_STRING", "mongodb://localhost:27017/"))
@@ -104,6 +118,9 @@ class Settings:
         if self.model_provider not in {"azure", "huggingface"}:
             raise ValueError("MODEL_PROVIDER must be 'azure' or 'huggingface'")
 
+        if self.chat_provider not in {"azure", "huggingface", "groq"}:
+            raise ValueError("CHAT_PROVIDER must be 'azure', 'huggingface', or 'groq'")
+
         if self.model_provider == "azure":
             if not self.azure_openai_endpoint or not self.azure_openai_api_key:
                 raise ValueError("Azure provider requires AZURE_OPENAI_ENDPOINT and AZURE_OPENAI_API_KEY")
@@ -113,4 +130,15 @@ class Settings:
             if self.huggingface_task not in {"text-generation", "chat-completion", "conversational", "chat"}:
                 raise ValueError("HUGGINGFACE_TASK must be 'text-generation' or 'chat-completion'")
 
-        logger.info("Settings loaded: provider=%s, db=%s", self.model_provider, self.mongodb_database_name)
+        if self.chat_provider == "groq":
+            if not self.groq_api_key or self.groq_api_key.startswith("your-"):
+                raise ValueError("Groq chat provider requires GROQ_API_KEY")
+            if not self.groq_model:
+                raise ValueError("Groq chat provider requires GROQ_MODEL")
+
+        logger.info(
+            "Settings loaded: embedding_provider=%s, chat_provider=%s, db=%s",
+            self.model_provider,
+            self.chat_provider,
+            self.mongodb_database_name,
+        )
