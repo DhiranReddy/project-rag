@@ -117,21 +117,12 @@ async def create_order(
     settings: Settings = Depends(get_settings),
 ):
     """Create a Razorpay order for Standard Checkout."""
-    logger.info("Razorpay credentials check: Key ID=%s, Secret length=%d", settings.razorpay_key_id, len(settings.razorpay_key_secret) if settings.razorpay_key_secret else 0)
     if not settings.razorpay_key_id or not settings.razorpay_key_secret:
         raise HTTPException(503, "Payment processing is not configured")
     
-    try:
-        body = await request.json()
-    except Exception:
-        body = {}
-        
-    # Amount in paise (minimum 100 paise)
-    amount = body.get("amount", settings.razorpay_pro_amount_paise)  # default to configured Pro price
-    if amount < 100:
-        raise HTTPException(400, "Amount must be at least 100 paise")
-        
-    currency = body.get("currency", "INR")
+    # The price is set by the server only, never by the browser.
+    amount = settings.razorpay_pro_amount_paise
+    currency = "INR"
     receipt = f"rcpt_{int(time.time())}"
 
     try:
@@ -140,6 +131,7 @@ async def create_order(
             "amount": amount,
             "currency": currency,
             "receipt": receipt,
+            "notes": {"user_id": user["user_id"]},
         }
         logger.info("Creating Razorpay order with data: %s", order_data)
         order = client.order.create(data=order_data)
@@ -185,7 +177,29 @@ async def verify_payment(
             'razorpay_signature': signature
         }
         client.utility.verify_payment_signature(params_dict)
-        
+    except Exception as e:
+        logger.warning("Razorpay signature verification failed for user %s: %s", user["user_id"], e)
+        raise HTTPException(400, "Invalid signature or verification failed")
+
+    # A valid signature only proves Razorpay saw this payment. Check that the order
+    # was for the Pro price, belongs to this account, and was actually paid.
+    try:
+        order = client.order.fetch(order_id)
+        payment = client.payment.fetch(payment_id)
+    except Exception as e:
+        logger.warning("Could not fetch Razorpay order %s for user %s: %s", order_id, user["user_id"], e)
+        raise HTTPException(502, "Could not confirm the payment with Razorpay")
+    if (
+        order.get("amount") != settings.razorpay_pro_amount_paise
+        or order.get("currency") != "INR"
+        or (order.get("notes") or {}).get("user_id") != user["user_id"]
+        or payment.get("order_id") != order_id
+        or payment.get("status") not in ("authorized", "captured")
+    ):
+        logger.warning("Rejected payment %s for user %s: order or payment does not match", payment_id, user["user_id"])
+        raise HTTPException(400, "This payment does not match a Pro order for your account")
+
+    try:
         # Upgrade user to Pro
         vs._db["users"].update_one(
             {"user_id": user["user_id"]},
@@ -199,5 +213,5 @@ async def verify_payment(
         logger.info("User %s upgraded to Pro via verified payment", user["user_id"])
         return {"status": "success", "message": "Payment verified successfully"}
     except Exception as e:
-        logger.warning("Razorpay signature verification failed for user %s: %s", user["user_id"], e)
-        raise HTTPException(400, "Invalid signature or verification failed")
+        logger.exception("Failed to upgrade user %s after verified payment: %s", user["user_id"], e)
+        raise HTTPException(500, "Payment verified but the upgrade failed. Please contact support.")
